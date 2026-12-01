@@ -1,0 +1,16 @@
+# Build output.
+zig-out/
+.zig-cache/
+zig-cache/
+__pycache__/
+
+# Documents and drawings: the tests read the rosetta corpus from ROSETTA_DIR, never from here. The
+# header stubs in tests/stubs are not documents, and the documents in tests/public are published ones.
+*.vwx
+!/tests/stubs/*.vwx
+!/tests/public/*.vwx
+*.dwg
+*.pdf
+
+# A stray file named `-o`, as `vwx-export dxf in.vwx -o out.dxf` would make if it took `-o` as a path.
+-o

@@ -1,0 +1,9 @@
+file             52 bytes
+format version   VW12.5
+writer version   VW12.5
+licence          
+build            0 (from the "BUILD: " string)
+preamble         84 bytes declared
+
+header stub, not a document: 52 bytes cannot declare a 84-byte
+preamble. There is no record 1, no object stream, nothing to classify.

@@ -1,0 +1,15 @@
+decode
+  body     nodes (uncompressed)  start 0x00000a68  bytes 102894  end 0x00019c56
+  layout   header 72 bytes  type-76 tag at +72 52/52  widened 101 nodes to 80  +4 at +136 in 0  stream 103702 bytes
+  file     size 0x00019c56
+  self-check body-ends-at-EOF ok
+  trees LE 26 top-level from 78 validated  bytes 3561  strings 91  depth 5
+  trees BE 1 top-level from 1 validated  bytes 10  strings 0  depth 0
+  trees candidates 103693  rejected 103614
+  strings  FF FE markers 92  inside a tree 91
+  nodes    101 walked  76 with the +8 marker  end 0x00019516
+  nodetype 0:7 26:1 27:1 28:1 31:1 33:1 43:1 44:1 47:2 48:2 49:4 51:1 54:1 55:1 57:1 59:3 65:1 69:2 70:1 74:1 76:52 77:1 78:1 79:1 80:1 88:1 94:2 102:1 107:1 112:1 119:3 124:1 127:1
+  layernode 1 records  1 design  0 sheet
+  self-check layer-records-parsed 1/1
+  self-check layer-kind-matches-title 1/1
+  layerref ref-list 0x000000d0 1344 bytes  resolved 1/1  direct children 10

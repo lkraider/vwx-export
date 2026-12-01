@@ -1,0 +1,1021 @@
+{
+ "OBJECTS": [
+  {
+   "_subclass": "AcDb2LineAngularDimension",
+   "act_measurement": 3.14159265358979,
+   "attachment": 5,
+   "bitsize": 1076,
+   "block": [
+    5,
+    2,
+    7197,
+    7197
+   ],
+   "class_version": 0,
+   "clone_ins_pt": [
+    0.0,
+    0.0
+   ],
+   "color": {
+    "flag": 1,
+    "index": 256,
+    "rgb": "000000"
+   },
+   "def_pt": [
+    3.19615242270663,
+    -6.19615242270663,
+    0.0
+   ],
+   "dimstyle": [
+    5,
+    1,
+    39,
+    39
+   ],
+   "elevation": 0.0,
+   "entity": "DIMENSION_ANG2LN",
+   "entmode": 2,
+   "extrusion": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "flag": 34,
+   "flag1": 11,
+   "flip_arrow1": 0,
+   "flip_arrow2": 0,
+   "handle": [
+    0,
+    2,
+    7184
+   ],
+   "has_ds_data": 0,
+   "has_edge_visualstyle": 0,
+   "has_face_visualstyle": 0,
+   "has_full_visualstyle": 0,
+   "horiz_dir": 0.0,
+   "index": 5105,
+   "ins_rotation": 0.0,
+   "ins_scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "invisible": 0,
+   "is_xdic_missing": 1,
+   "layer": [
+    5,
+    1,
+    16,
+    16
+   ],
+   "linewt": 29,
+   "lspace_factor": 1.0,
+   "lspace_style": 1,
+   "ltype_flags": 0,
+   "ltype_scale": 1.0,
+   "material_flags": 0,
+   "plotstyle_flags": 0,
+   "preview_exists": 0,
+   "shadow_flags": 0,
+   "size": 142,
+   "text_midpt": [
+    7.0,
+    -4.0
+   ],
+   "text_rotation": 0.0,
+   "type": 24,
+   "unknown": 0,
+   "user_text": "",
+   "xline1end_pt": [
+    3.0,
+    4.0,
+    0.0
+   ],
+   "xline1start_pt": [
+    1.0,
+    2.0,
+    0.0
+   ],
+   "xline2end_pt": [
+    10.0,
+    11.0,
+    0.0
+   ],
+   "xline2start_pt": [
+    5.0,
+    6.0,
+    0.0
+   ]
+  },
+  {
+   "_subclass": "AcDbRadialDimension",
+   "act_measurement": 7.0,
+   "attachment": 5,
+   "bitsize": 746,
+   "block": [
+    5,
+    2,
+    7212,
+    7212
+   ],
+   "class_version": 0,
+   "clone_ins_pt": [
+    0.0,
+    0.0
+   ],
+   "color": {
+    "flag": 1,
+    "index": 256,
+    "rgb": "000000"
+   },
+   "def_pt": [
+    50.0,
+    50.0,
+    0.0
+   ],
+   "dimstyle": [
+    5,
+    1,
+    39,
+    39
+   ],
+   "elevation": 0.0,
+   "entity": "DIMENSION_RADIUS",
+   "entmode": 2,
+   "extrusion": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "first_arc_pt": [
+    57.0,
+    50.0,
+    0.0
+   ],
+   "flag": 36,
+   "flag1": 11,
+   "flip_arrow1": 0,
+   "flip_arrow2": 0,
+   "handle": [
+    0,
+    2,
+    7185
+   ],
+   "has_ds_data": 0,
+   "has_edge_visualstyle": 0,
+   "has_face_visualstyle": 0,
+   "has_full_visualstyle": 0,
+   "horiz_dir": 0.0,
+   "index": 5106,
+   "ins_rotation": 0.0,
+   "ins_scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "invisible": 0,
+   "is_xdic_missing": 1,
+   "layer": [
+    5,
+    1,
+    16,
+    16
+   ],
+   "leader_len": 0.0,
+   "linewt": 29,
+   "lspace_factor": 1.0,
+   "lspace_style": 1,
+   "ltype_flags": 0,
+   "ltype_scale": 1.0,
+   "material_flags": 0,
+   "plotstyle_flags": 0,
+   "preview_exists": 0,
+   "shadow_flags": 0,
+   "size": 101,
+   "text_midpt": [
+    58.16142857142857,
+    50.0
+   ],
+   "text_rotation": 0.0,
+   "type": 25,
+   "unknown": 0,
+   "user_text": ""
+  },
+  {
+   "_subclass": "AcDbDiametricDimension",
+   "act_measurement": 18.0,
+   "attachment": 5,
+   "bitsize": 618,
+   "block": [
+    5,
+    2,
+    7223,
+    7223
+   ],
+   "class_version": 0,
+   "clone_ins_pt": [
+    0.0,
+    0.0
+   ],
+   "color": {
+    "flag": 1,
+    "index": 256,
+    "rgb": "000000"
+   },
+   "def_pt": [
+    9.0,
+    0.0,
+    0.0
+   ],
+   "dimstyle": [
+    5,
+    1,
+    39,
+    39
+   ],
+   "elevation": 0.0,
+   "entity": "DIMENSION_DIAMETER",
+   "entmode": 2,
+   "extrusion": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "first_arc_pt": [
+    -9.0,
+    0.0,
+    0.0
+   ],
+   "flag": 35,
+   "flag1": 11,
+   "flip_arrow1": 0,
+   "flip_arrow2": 0,
+   "handle": [
+    0,
+    2,
+    7186
+   ],
+   "has_ds_data": 0,
+   "has_edge_visualstyle": 0,
+   "has_face_visualstyle": 0,
+   "has_full_visualstyle": 0,
+   "horiz_dir": 0.0,
+   "index": 5107,
+   "ins_rotation": 0.0,
+   "ins_scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "invisible": 0,
+   "is_xdic_missing": 1,
+   "layer": [
+    5,
+    1,
+    16,
+    16
+   ],
+   "leader_len": 0.0,
+   "linewt": 29,
+   "lspace_factor": 1.0,
+   "lspace_style": 1,
+   "ltype_flags": 0,
+   "ltype_scale": 1.0,
+   "material_flags": 0,
+   "plotstyle_flags": 0,
+   "preview_exists": 0,
+   "shadow_flags": 0,
+   "size": 85,
+   "text_midpt": [
+    -10.24285714285714,
+    0.0
+   ],
+   "text_rotation": 0.0,
+   "type": 26,
+   "unknown": 0,
+   "user_text": ""
+  },
+  {
+   "_subclass": "AcDbOrdinateDimension",
+   "act_measurement": 3.0,
+   "attachment": 5,
+   "bitsize": 886,
+   "block": [
+    5,
+    2,
+    7234,
+    7234
+   ],
+   "class_version": 0,
+   "clone_ins_pt": [
+    0.0,
+    0.0
+   ],
+   "color": {
+    "flag": 1,
+    "index": 256,
+    "rgb": "000000"
+   },
+   "def_pt": [
+    100.0,
+    200.0,
+    0.0
+   ],
+   "dimstyle": [
+    5,
+    1,
+    39,
+    39
+   ],
+   "elevation": 0.0,
+   "entity": "DIMENSION_ORDINATE",
+   "entmode": 2,
+   "extrusion": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "feature_location_pt": [
+    103.0,
+    204.0,
+    0.0
+   ],
+   "flag": 166,
+   "flag1": 11,
+   "flag2": 1,
+   "flip_arrow1": 0,
+   "flip_arrow2": 0,
+   "handle": [
+    0,
+    2,
+    7187
+   ],
+   "has_ds_data": 0,
+   "has_edge_visualstyle": 0,
+   "has_face_visualstyle": 0,
+   "has_full_visualstyle": 0,
+   "horiz_dir": 0.0,
+   "index": 5108,
+   "ins_rotation": 0.0,
+   "ins_scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "invisible": 0,
+   "is_xdic_missing": 1,
+   "layer": [
+    5,
+    1,
+    16,
+    16
+   ],
+   "leader_endpt": [
+    106.0,
+    208.0,
+    0.0
+   ],
+   "linewt": 29,
+   "lspace_factor": 1.0,
+   "lspace_style": 1,
+   "ltype_flags": 0,
+   "ltype_scale": 1.0,
+   "material_flags": 0,
+   "plotstyle_flags": 0,
+   "preview_exists": 0,
+   "shadow_flags": 0,
+   "size": 118,
+   "text_midpt": [
+    106.0,
+    208.53571428571428
+   ],
+   "text_rotation": 0.0,
+   "type": 20,
+   "unknown": 0,
+   "user_text": ""
+  },
+  {
+   "_subclass": "AcDbOrdinateDimension",
+   "act_measurement": 4.0,
+   "attachment": 5,
+   "bitsize": 886,
+   "block": [
+    5,
+    2,
+    7244,
+    7244
+   ],
+   "class_version": 0,
+   "clone_ins_pt": [
+    0.0,
+    0.0
+   ],
+   "color": {
+    "flag": 1,
+    "index": 256,
+    "rgb": "000000"
+   },
+   "def_pt": [
+    100.0,
+    200.0,
+    0.0
+   ],
+   "dimstyle": [
+    5,
+    1,
+    39,
+    39
+   ],
+   "elevation": 0.0,
+   "entity": "DIMENSION_ORDINATE",
+   "entmode": 2,
+   "extrusion": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "feature_location_pt": [
+    103.0,
+    204.0,
+    0.0
+   ],
+   "flag": 38,
+   "flag1": 11,
+   "flag2": 0,
+   "flip_arrow1": 0,
+   "flip_arrow2": 0,
+   "handle": [
+    0,
+    2,
+    7188
+   ],
+   "has_ds_data": 0,
+   "has_edge_visualstyle": 0,
+   "has_face_visualstyle": 0,
+   "has_full_visualstyle": 0,
+   "horiz_dir": 0.0,
+   "index": 5109,
+   "ins_rotation": 0.0,
+   "ins_scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "invisible": 0,
+   "is_xdic_missing": 1,
+   "layer": [
+    5,
+    1,
+    16,
+    16
+   ],
+   "leader_endpt": [
+    106.0,
+    208.0,
+    0.0
+   ],
+   "linewt": 29,
+   "lspace_factor": 1.0,
+   "lspace_style": 1,
+   "ltype_flags": 0,
+   "ltype_scale": 1.0,
+   "material_flags": 0,
+   "plotstyle_flags": 0,
+   "preview_exists": 0,
+   "shadow_flags": 0,
+   "size": 118,
+   "text_midpt": [
+    106.53571428571429,
+    208.0
+   ],
+   "text_rotation": 0.0,
+   "type": 20,
+   "unknown": 0,
+   "user_text": ""
+  },
+  {
+   "_subclass": "AcDb3PointAngularDimension",
+   "act_measurement": 2.62244653934327,
+   "attachment": 5,
+   "bitsize": 756,
+   "block": [
+    5,
+    2,
+    7254,
+    7254
+   ],
+   "center_pt": [
+    0.5,
+    0.25,
+    0.0
+   ],
+   "class_version": 0,
+   "clone_ins_pt": [
+    0.0,
+    0.0
+   ],
+   "color": {
+    "flag": 1,
+    "index": 256,
+    "rgb": "000000"
+   },
+   "def_pt": [
+    2.61339827268824,
+    1.16980853496712,
+    0.0
+   ],
+   "dimstyle": [
+    5,
+    1,
+    39,
+    39
+   ],
+   "elevation": 0.0,
+   "entity": "DIMENSION_ANG3PT",
+   "entmode": 2,
+   "extrusion": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "flag": 37,
+   "flag1": 11,
+   "flip_arrow1": 0,
+   "flip_arrow2": 0,
+   "handle": [
+    0,
+    2,
+    7189
+   ],
+   "has_ds_data": 0,
+   "has_edge_visualstyle": 0,
+   "has_face_visualstyle": 0,
+   "has_full_visualstyle": 0,
+   "horiz_dir": 0.0,
+   "index": 5110,
+   "ins_rotation": 0.0,
+   "ins_scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "invisible": 0,
+   "is_xdic_missing": 1,
+   "layer": [
+    5,
+    1,
+    16,
+    16
+   ],
+   "linewt": 29,
+   "lspace_factor": 1.0,
+   "lspace_style": 1,
+   "ltype_flags": 0,
+   "ltype_scale": 1.0,
+   "material_flags": 0,
+   "plotstyle_flags": 0,
+   "preview_exists": 0,
+   "shadow_flags": 0,
+   "size": 102,
+   "text_midpt": [
+    2.02537953842557,
+    1.97792281764915
+   ],
+   "text_rotation": 0.0,
+   "type": 23,
+   "unknown": 0,
+   "user_text": "",
+   "xline1_pt": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "xline2_pt": [
+    0.0,
+    1.0,
+    0.0
+   ]
+  },
+  {
+   "_subclass": "AcDbRotatedDimension",
+   "act_measurement": 0.59807621135332,
+   "attachment": 5,
+   "bitsize": 818,
+   "block": [
+    5,
+    2,
+    7268,
+    7268
+   ],
+   "class_version": 0,
+   "clone_ins_pt": [
+    0.0,
+    0.0
+   ],
+   "color": {
+    "flag": 1,
+    "index": 256,
+    "rgb": "000000"
+   },
+   "def_pt": [
+    -0.43301270189222,
+    4.75,
+    0.0
+   ],
+   "dim_rotation": 0.5235987755983,
+   "dimstyle": [
+    5,
+    1,
+    39,
+    39
+   ],
+   "elevation": 0.0,
+   "entity": "DIMENSION_LINEAR",
+   "entmode": 2,
+   "extrusion": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "flag": 32,
+   "flag1": 11,
+   "flip_arrow1": 0,
+   "flip_arrow2": 0,
+   "handle": [
+    0,
+    2,
+    7190
+   ],
+   "has_ds_data": 0,
+   "has_edge_visualstyle": 0,
+   "has_face_visualstyle": 0,
+   "has_full_visualstyle": 0,
+   "horiz_dir": 0.0,
+   "index": 5111,
+   "ins_rotation": 0.0,
+   "ins_scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "invisible": 0,
+   "is_xdic_missing": 1,
+   "layer": [
+    5,
+    1,
+    16,
+    16
+   ],
+   "linewt": 29,
+   "lspace_factor": 1.0,
+   "lspace_style": 1,
+   "ltype_flags": 0,
+   "ltype_scale": 1.0,
+   "material_flags": 0,
+   "oblique_angle": 0.0,
+   "plotstyle_flags": 0,
+   "preview_exists": 0,
+   "shadow_flags": 0,
+   "size": 110,
+   "text_midpt": [
+    -1.27889727457342,
+    4.66
+   ],
+   "text_rotation": 0.0,
+   "type": 21,
+   "unknown": 0,
+   "user_text": "",
+   "xline1_pt": [
+    3.0,
+    0.0,
+    0.0
+   ],
+   "xline2_pt": [
+    0.0,
+    4.0,
+    0.0
+   ]
+  },
+  {
+   "_subclass": "AcDbAlignedDimension",
+   "act_measurement": 5.0,
+   "attachment": 5,
+   "bitsize": 752,
+   "block": [
+    5,
+    2,
+    7282,
+    7282
+   ],
+   "class_version": 0,
+   "clone_ins_pt": [
+    0.0,
+    0.0
+   ],
+   "color": {
+    "flag": 1,
+    "index": 256,
+    "rgb": "000000"
+   },
+   "def_pt": [
+    0.48,
+    4.36,
+    0.0
+   ],
+   "dimstyle": [
+    5,
+    1,
+    39,
+    39
+   ],
+   "elevation": 0.0,
+   "entity": "DIMENSION_ALIGNED",
+   "entmode": 2,
+   "extrusion": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "flag": 33,
+   "flag1": 11,
+   "flip_arrow1": 0,
+   "flip_arrow2": 0,
+   "handle": [
+    0,
+    2,
+    7191
+   ],
+   "has_ds_data": 0,
+   "has_edge_visualstyle": 0,
+   "has_face_visualstyle": 0,
+   "has_full_visualstyle": 0,
+   "horiz_dir": 0.0,
+   "index": 5112,
+   "ins_rotation": 0.0,
+   "ins_scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "invisible": 0,
+   "is_xdic_missing": 1,
+   "layer": [
+    5,
+    1,
+    16,
+    16
+   ],
+   "linewt": 29,
+   "lspace_factor": 1.0,
+   "lspace_style": 1,
+   "ltype_flags": 0,
+   "ltype_scale": 1.0,
+   "material_flags": 0,
+   "oblique_angle": 0.0,
+   "plotstyle_flags": 0,
+   "preview_exists": 0,
+   "shadow_flags": 0,
+   "size": 101,
+   "text_midpt": [
+    1.98,
+    2.36
+   ],
+   "text_rotation": 0.0,
+   "type": 22,
+   "unknown": 0,
+   "user_text": "",
+   "xline1_pt": [
+    3.0,
+    0.0,
+    0.0
+   ],
+   "xline2_pt": [
+    0.0,
+    4.0,
+    0.0
+   ]
+  },
+  {
+   "_subclass": "AcDbArc",
+   "bitsize": 287,
+   "center": [
+    1.0,
+    2.0,
+    5.0
+   ],
+   "color": {
+    "flag": 1,
+    "index": 256,
+    "rgb": "000000"
+   },
+   "end_angle": 1.5707963267949,
+   "entity": "ARC",
+   "entmode": 2,
+   "extrusion": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "handle": [
+    0,
+    2,
+    7192
+   ],
+   "has_ds_data": 0,
+   "has_edge_visualstyle": 0,
+   "has_face_visualstyle": 0,
+   "has_full_visualstyle": 0,
+   "index": 5113,
+   "invisible": 0,
+   "is_xdic_missing": 1,
+   "layer": [
+    5,
+    1,
+    16,
+    16
+   ],
+   "linewt": 29,
+   "ltype_flags": 0,
+   "ltype_scale": 1.0,
+   "material_flags": 0,
+   "plotstyle_flags": 0,
+   "preview_exists": 0,
+   "radius": 1.0,
+   "shadow_flags": 0,
+   "size": 38,
+   "start_angle": 0.0,
+   "thickness": 0,
+   "type": 17
+  },
+  {
+   "_subclass": "AcDbCircle",
+   "bitsize": 213,
+   "center": [
+    1.0,
+    2.0,
+    0.0
+   ],
+   "color": {
+    "flag": 1,
+    "index": 256,
+    "rgb": "000000"
+   },
+   "entity": "CIRCLE",
+   "entmode": 2,
+   "extrusion": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "handle": [
+    0,
+    2,
+    7193
+   ],
+   "has_ds_data": 0,
+   "has_edge_visualstyle": 0,
+   "has_face_visualstyle": 0,
+   "has_full_visualstyle": 0,
+   "index": 5114,
+   "invisible": 0,
+   "is_xdic_missing": 1,
+   "layer": [
+    5,
+    1,
+    16,
+    16
+   ],
+   "linewt": 29,
+   "ltype_flags": 0,
+   "ltype_scale": 1.0,
+   "material_flags": 0,
+   "plotstyle_flags": 0,
+   "preview_exists": 0,
+   "radius": 3.0,
+   "shadow_flags": 0,
+   "size": 29,
+   "thickness": 0,
+   "type": 18
+  },
+  {
+   "_subclass": "AcDbPolyline",
+   "bitsize": 441,
+   "bulges": [
+    1.0,
+    0.0
+   ],
+   "color": {
+    "flag": 1,
+    "index": 256,
+    "rgb": "000000"
+   },
+   "elevation": 0.5,
+   "entity": "LWPOLYLINE",
+   "entmode": 2,
+   "extrusion": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "flag": 25,
+   "handle": [
+    0,
+    2,
+    7194
+   ],
+   "has_ds_data": 0,
+   "has_edge_visualstyle": 0,
+   "has_face_visualstyle": 0,
+   "has_full_visualstyle": 0,
+   "index": 5115,
+   "invisible": 0,
+   "is_xdic_missing": 1,
+   "layer": [
+    5,
+    1,
+    16,
+    16
+   ],
+   "linewt": 29,
+   "ltype_flags": 0,
+   "ltype_scale": 1.0,
+   "material_flags": 0,
+   "plotstyle_flags": 0,
+   "points": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     -2.0,
+     0.0
+    ]
+   ],
+   "preview_exists": 0,
+   "shadow_flags": 0,
+   "size": 58,
+   "type": 77,
+   "vertexids": []
+  },
+  {
+   "_subclass": "AcDbPolyline",
+   "bitsize": 447,
+   "bulges": [
+    0.0,
+    0.5,
+    0.0
+   ],
+   "color": {
+    "flag": 1,
+    "index": 256,
+    "rgb": "000000"
+   },
+   "entity": "LWPOLYLINE",
+   "entmode": 2,
+   "flag": 528,
+   "handle": [
+    0,
+    2,
+    7195
+   ],
+   "has_ds_data": 0,
+   "has_edge_visualstyle": 0,
+   "has_face_visualstyle": 0,
+   "has_full_visualstyle": 0,
+   "index": 5116,
+   "invisible": 0,
+   "is_xdic_missing": 1,
+   "layer": [
+    5,
+    1,
+    16,
+    16
+   ],
+   "linewt": 29,
+   "ltype_flags": 0,
+   "ltype_scale": 1.0,
+   "material_flags": 0,
+   "plotstyle_flags": 0,
+   "points": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     1.0,
+     0.0
+    ],
+    [
+     1.0,
+     1.0
+    ]
+   ],
+   "preview_exists": 0,
+   "shadow_flags": 0,
+   "size": 58,
+   "type": 77,
+   "vertexids": []
+  }
+ ]
+}

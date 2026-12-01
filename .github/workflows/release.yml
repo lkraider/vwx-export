@@ -1,0 +1,42 @@
+# On a version tag: check, build the binaries for every target, and attach them with their
+# SHA-256 sums to a draft release. A person reads the draft and publishes it. Nothing is signed.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # The job's write token stays out of .git/config while the checks and the build run;
+        # only the upload step gets it, through GH_TOKEN.
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Zig
+        # A failed install fails the assignment, and with it the step (bash -e).
+        run: |
+          zig_dir=$(sh tools/ci/install-zig.sh "$RUNNER_TEMP/zig")
+          echo "$zig_dir" >> "$GITHUB_PATH"
+      - name: Fetch the rosetta corpus
+        run: |
+          rosetta_dir=$(sh tools/ci/fetch-rosetta.sh "$RUNNER_TEMP/vwx-rosetta")
+          echo "ROSETTA_DIR=$rosetta_dir" >> "$GITHUB_ENV"
+      - name: Check
+        run: sh tools/check.sh
+      - name: Build the release archives
+        run: sh tools/ci/release.sh "${GITHUB_REF_NAME#v}" "$RUNNER_TEMP/dist"
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME"
+          "$RUNNER_TEMP"/dist/*.tar.gz "$RUNNER_TEMP/dist/SHA256SUMS"

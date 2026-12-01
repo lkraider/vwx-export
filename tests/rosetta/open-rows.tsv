@@ -1,0 +1,46 @@
+case	profile	column	old	new	fix_row
+ix.mech.hybrid-2d-3d-class-override	dxf.all-content	blocks	1/1	2/1	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+annotation.viewport.sheet	dxf.all-content.design-layers	types	POLYLINE=1,SEQEND=1,VERTEX=4,VIEWPORT=1,WIPEOUT=1	POLYLINE=1,SEQEND=1,VERTEX=4,VIEWPORT=1,WIPEOUT=1	Vectorworks writes layer Rosetta-Model frozen in this profile, and rosetta-check leaves frozen reference layers out, so the reference side holds the viewport alone. Open: whether a frozen layer counts
+annotation.viewport.sheet	dxf.all-content.design-layers	layers	0=1,Rosetta-Model=7	0=1,Rosetta-Model=7	Vectorworks writes layer Rosetta-Model frozen in this profile, and rosetta-check leaves frozen reference layers out, so the reference side holds the viewport alone. Open: whether a frozen layer counts
+annotation.viewport.sheet	dxf.top-plan	types	POLYLINE=1,SEQEND=1,VERTEX=4,VIEWPORT=1,WIPEOUT=1	POLYLINE=1,SEQEND=1,VERTEX=4,VIEWPORT=1,WIPEOUT=1	Vectorworks writes layer Rosetta-Model frozen in this profile, and rosetta-check leaves frozen reference layers out, so the reference side holds the viewport alone. Open: whether a frozen layer counts
+annotation.viewport.sheet	dxf.top-plan	layers	0=1,Rosetta-Model=7	0=1,Rosetta-Model=7	Vectorworks writes layer Rosetta-Model frozen in this profile, and rosetta-check leaves frozen reference layers out, so the reference side holds the viewport alone. Open: whether a frozen layer counts
+ix.mech.nested-reflected-elevated-hidden	dxf.all-content	extent	20.000,9.708,154.324,45.000	20.000,30.000,35.000,45.000	none: no classes-as-layers export profile
+ix.planar.d064e8d18eb2	dxf.all-content	extent	-6.000,-2.250,75.000,27.000	55.000,5.000,75.000,20.000	none: no classes-as-layers export profile
+resource.class.visibility	dxf.all-content	extent	11.500,9.250,80.000,26.000	55.000,9.250,80.000,26.000	none: no classes-as-layers export profile
+building.slab.profile	dxf.all-content	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+building.slab.profile	dxf.all-content.design-layers	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+building.slab.profile	dxf.top-plan	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+building.slab.profile	dxf.visible-only	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+container.symbol.def_instance	dxf.all-content	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+container.symbol.def_instance	dxf.all-content.design-layers	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+container.symbol.def_instance	dxf.top-plan	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+container.symbol.def_instance	dxf.visible-only	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+entertainment.lighting_device.single	dxf.all-content	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+entertainment.lighting_device.single	dxf.all-content.design-layers	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+entertainment.lighting_device.single	dxf.top-plan	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+entertainment.lighting_device.single	dxf.visible-only	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+ix.mech.repeated-shared-distinct-metadata	dxf.all-content	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+ix.mech.repeated-shared-distinct-metadata	dxf.all-content.design-layers	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+ix.mech.repeated-shared-distinct-metadata	dxf.top-plan	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+ix.mech.repeated-shared-distinct-metadata	dxf.visible-only	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+landscape.plant.single	dxf.all-content	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+landscape.plant.single	dxf.all-content.design-layers	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+landscape.plant.single	dxf.top-plan	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+landscape.plant.single	dxf.visible-only	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+resource.slab_style.named	dxf.all-content	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+resource.slab_style.named	dxf.all-content.design-layers	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+resource.slab_style.named	dxf.top-plan	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+resource.slab_style.named	dxf.visible-only	blocks	1/1	2/2	default export only: the 3D definition behind each '<layer> (3D)' INSERT. --match-vectorworks leaves it out
+building.column.free	dxf.all-content	blocks	2/2	3/3	the default export writes the 3D block of each hybrid object (column-a), which the plan reference does not
+building.column.free	dxf.all-content.design-layers	blocks	2/2	3/3	the default export writes the 3D block of each hybrid object (column-a), which the plan reference does not
+building.column.free	dxf.top-plan	blocks	2/2	3/3	the default export writes the 3D block of each hybrid object (column-a), which the plan reference does not
+building.column.free	dxf.visible-only	blocks	2/2	3/3	the default export writes the 3D block of each hybrid object (column-a), which the plan reference does not
+building.site_model.points	dxf.all-content	blocks	3/3	4/4	the default export writes the 3D block of each hybrid object (Site Model), which the plan reference does not
+building.site_model.points	dxf.all-content.design-layers	blocks	3/3	4/4	the default export writes the 3D block of each hybrid object (Site Model), which the plan reference does not
+building.site_model.points	dxf.top-plan	blocks	3/3	4/4	the default export writes the 3D block of each hybrid object (Site Model), which the plan reference does not
+building.site_model.points	dxf.visible-only	blocks	3/3	4/4	the default export writes the 3D block of each hybrid object (Site Model), which the plan reference does not
+building.stair.simple	dxf.all-content	blocks	2/2	3/3	the default export writes the 3D block of each hybrid object ({4A355A48-F8AB-46FF-A0A4-E7FD9910D46C}), which the plan reference does not
+building.stair.simple	dxf.all-content.design-layers	blocks	2/2	3/3	the default export writes the 3D block of each hybrid object ({4A355A48-F8AB-46FF-A0A4-E7FD9910D46C}), which the plan reference does not
+building.stair.simple	dxf.top-plan	blocks	2/2	3/3	the default export writes the 3D block of each hybrid object ({4A355A48-F8AB-46FF-A0A4-E7FD9910D46C}), which the plan reference does not
+building.stair.simple	dxf.visible-only	blocks	2/2	3/3	the default export writes the 3D block of each hybrid object ({4A355A48-F8AB-46FF-A0A4-E7FD9910D46C}), which the plan reference does not
+plugin.combined.13	dxf.all-content	blocks	27/27	33/33	the default export writes the 3D block of each hybrid object (obj-01, obj-06, obj-10, obj-11, obj-15, obj-16), which the plan reference does not

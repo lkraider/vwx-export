@@ -1,0 +1,10 @@
+file             27 bytes
+format version   (none)
+writer version   (none)
+pre-2008 name string  "VectorWorks 9" at offset 14 (pre-2008 layout)
+licence          
+build            0 (from the "BUILD: " string)
+preamble         0 bytes declared
+
+header stub, not a document: 27 bytes cannot declare a 0-byte
+preamble. There is no record 1, no object stream, nothing to classify.

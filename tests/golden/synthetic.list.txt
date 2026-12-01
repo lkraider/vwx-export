@@ -1,0 +1,29 @@
+file             2904 bytes
+format version   VW24.0.0
+writer version   VW31.6.0
+licence          TESTLIC
+build            872399 (from the "BUILD: " string)
+preamble         148 bytes
+
+checks (stated by the preamble, verified against the file):
+  u32 at 0x54 == file length       yes
+  u32 at 0x50 == digits of build   yes
+  u32 at 0x00 == record 1 size     yes
+
+region           offset        end           size
+preamble         0x00000000    0x00000094    148
+record 1         0x00000094    0x0000015C    200
+record 2         0x0000015C    0x00000424    712
+object stream    0x00000424    0x00000B54    1840
+footer           0x00000B54    0x00000B58    4
+
+bitmap fields    0 located by template, 0 with the declared format's magic
+  header bytes   0 (0 x 72)
+  payload bytes  0 (0% of file)
+  mismatching    0 (payload does not start with the declared format's magic)
+Parasolid XT     0 transmit blocks (extent not delimited by any verified rule)
+
+classified       1064 bytes (36% of file)
+unclassified     1840 bytes (63% of file)
+
+  header       signature    size      format          payload     magic

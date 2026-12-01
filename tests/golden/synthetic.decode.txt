@@ -1,0 +1,13 @@
+decode
+  body     nodes (uncompressed)  start 0x0000015c  bytes 2556  end 0x00000b58
+  file     size 0x00000b58
+  self-check body-ends-at-EOF ok
+  trees LE 0 top-level from 0 validated  bytes 0  strings 0  depth 0
+  trees BE 0 top-level from 0 validated  bytes 0  strings 0  depth 0
+  trees candidates 2547  rejected 2547
+  strings  FF FE markers 0  inside a tree 0
+  nodes    5 walked  5 with the +8 marker  end 0x00000918  stopped: node size below 80
+  nodetype 2:1 31:3 76:1
+  layernode 3 records  0 design  0 sheet
+  self-check layer-records-parsed 2/3
+  self-check layer-kind-matches-title 0/2

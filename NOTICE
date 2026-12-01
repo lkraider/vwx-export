@@ -1,0 +1,19 @@
+vwx-export
+Copyright 2026 The vwx-export authors
+
+The documentation under docs/ is licensed under the Creative Commons Attribution 4.0 International licence
+(see LICENSE-docs). Everything else, except the header stubs and the public documents below, is licensed
+under the Apache License, Version 2.0 (see LICENSE).
+
+The three header stubs in tests/stubs are test files of DROID, the file-format identification tool of The
+National Archives (https://github.com/digital-preservation/droid), under the BSD 3-Clause licence in
+tests/stubs/LICENSE.
+
+The three documents in tests/public are published Vectorworks documents, each with its licence beside it:
+- vw2008-kludgemacor.vwx from https://github.com/brudgers/VectorScriptTools, under the Unlicense;
+- vw2016-marionette-circle.vwx from https://github.com/rgm/marionette, copyright 2015 Ryan McCuaig, under the MIT licence;
+- vw2019-sqlite3-module.vwx from https://github.com/machistore/basics_of_Vectorworks_plugins, copyright 2023
+  machi_syo, under the MIT licence.
+In each, the 14 bytes at 0x20, the writing installation's licence token, are set to zero (tests/public/README.md).
+
+Vectorworks is a trademark of Vectorworks, Inc.; AutoCAD, DWG and DXF are trademarks of Autodesk, Inc.

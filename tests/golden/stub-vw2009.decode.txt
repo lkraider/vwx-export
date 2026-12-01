@@ -1,0 +1,3 @@
+decode
+  body     declared start 0x000008ec is past end 0x00000034
+  self-check body-ends-at-EOF FAIL

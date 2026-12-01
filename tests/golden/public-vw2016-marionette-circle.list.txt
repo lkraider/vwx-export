@@ -1,0 +1,37 @@
+file             300913 bytes
+format version   VW21.0.0
+writer version   VW21.0.0
+licence          
+build            278524 (from the "BUILD: " string)
+preamble         148 bytes
+
+checks (stated by the preamble, verified against the file):
+  u32 at 0x54 == file length       yes
+  u32 at 0x50 == digits of build   yes
+  u32 at 0x00 == record 1 size     yes
+
+region           offset        end           size
+preamble         0x00000000    0x00000094    148
+record 1         0x00000094    0x0000093C    2216
+record 2         0x0000093C    0x0000097C    64
+object stream    0x0000097C    0x0004976D    298481
+footer           0x0004976D    0x00049771    4
+
+bitmap fields    8 located by template, 7 with the declared format's magic
+  header bytes   576 (8 x 72)
+  payload bytes  22513 (7% of file)
+  mismatching    1 (payload does not start with the declared format's magic)
+Parasolid XT     0 transmit blocks (extent not delimited by any verified rule)
+
+classified       25521 bytes (8% of file)
+unclassified     275392 bytes (91% of file)
+
+  header       signature    size      format          payload     magic
+  0x0002D3B2   0x0002D3CA     64x64     Photo - JPEG       1409   MISMATCH
+  0x0002DAFC   0x0002DB14     64x64     Photo - JPEG       3028   ok
+  0x0002E826   0x0002E83E     64x64     Photo - JPEG       2942   ok
+  0x0002F4FA   0x0002F512     64x64     Photo - JPEG       3036   ok
+  0x0003022C   0x00030244     64x64     Photo - JPEG       3008   ok
+  0x00030F42   0x00030F5A     64x64     Photo - JPEG       3064   ok
+  0x00031C90   0x00031CA8     64x64     Photo - JPEG       2987   ok
+  0x00032992   0x000329AA     64x64     Photo - JPEG       3039   ok

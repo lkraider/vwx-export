@@ -1,0 +1,5 @@
+decode
+  file     size 0x0000001b
+  self-check body-ends-at-EOF FAIL
+  chain    stopped: file too small to hold a preamble
+  body     00 00 00 00 00 00 00 00 00 00 00 00 00 00 56 65 63 74 6f 72 57 6f 72 6b 
