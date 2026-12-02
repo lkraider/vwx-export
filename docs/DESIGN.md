@@ -75,7 +75,9 @@ docs/format is an offset into that stream.
   - `bspline.zig`, `bspline_trim.zig` and `bspline_assoc.zig` for B-spline curves and surfaces, their trim
     domains and the association of cached edge points to edges;
   - `csg_curves.zig` for CSG faces of planes and cylinders;
-  - `mesh.zig` for meshes (types 40 and 41).
+  - `mesh.zig` for meshes (types 40 and 41);
+  - `sab_mesh.zig` for the 3D faces of an XT body with `--vw-acis=0`, when its curved faces are not
+    B-surfaces (a CSG solid of planes and spheres).
 - **Other node readers:**
   - `record_attrs.zig` reads record formats and records, which become ATTRIBs and dimension blocks;
   - `unsupported_nodes.zig` decodes node types that have no writer yet, so the report can say what they

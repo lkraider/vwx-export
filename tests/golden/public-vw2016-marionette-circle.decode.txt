@@ -1,13 +1,13 @@
 decode
   body     nodes (uncompressed)  start 0x0000093c  bytes 298549  end 0x00049771
-  layout   header 56 bytes  type-76 tag at +56 123/123  widened 477 nodes to 80  +4 at +136 in 32  stream 310125 bytes
+  layout   header 56 bytes  type-76 tag at +56 123/123  widened 477 nodes to 80  +4 at +136 in 40  stream 310157 bytes
   file     size 0x00049771
   self-check body-ends-at-EOF ok
   trees LE 24 top-level from 64 validated  bytes 2594  strings 0  depth 2
   trees BE 28 top-level from 28 validated  bytes 280  strings 0  depth 0
-  trees candidates 310116  rejected 310024
+  trees candidates 310148  rejected 310056
   strings  FF FE markers 17  inside a tree 0
-  nodes    477 walked  297 with the +8 marker  end 0x0004bb6d
+  nodes    477 walked  297 with the +8 marker  end 0x0004bb8d
   nodetype 0:23 6:65 10:28 11:9 21:32 30:1 31:1 33:1 44:1 47:3 48:11 54:1 55:1 57:1 65:1 69:2 74:1 76:123 77:1 78:1 79:1 80:1 86:8 88:1 94:9 102:1 107:1 112:1 119:8 120:7 121:130 124:1 127:1
   layernode 1 records  1 design  0 sheet
   self-check layer-records-parsed 1/1

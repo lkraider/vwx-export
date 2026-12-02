@@ -82,8 +82,9 @@ The line style is an i32:
   That node holds a u8 segment count at `+97`, then from `+98` f64 lengths in inches: the pattern length, then
   the end of each segment from the pattern start, dash and gap in turn. Ref 9 holds 4 segments, 0.22, then 0.1,
   0.15, 0.17 and 0.22. The differences, 0.1, 0.05, 0.02 and 0.05 in, are the 2.54, -1.27, 0.508 and -1.27 mm
-  elements of the LTYPE that Vectorworks writes for it, `Rosetta-Dash`. The node holds no name. The exporter
-  writes such an object with a solid line.
+  elements of the LTYPE that Vectorworks writes for it, `Rosetta-Dash`. The node holds no name: the name table
+  gives it by the node's ref. The exporter writes that LTYPE and names it on the object (`decodeDashStyle`,
+  `lineTypeOf` in `src/writer2d.zig`).
 
 A line (type 2) with line style 0 draws nothing, and the exporter writes nothing for it. A box,
 oval, polygon or polyline (types 3, 4, 5, 21) with line style 0 is a fill without an outline: the
@@ -158,7 +159,12 @@ pen colour the same way.
 
 The fill pattern is an i32 (node `+0x64`, class `+96`):
 - `0`: no fill;
-- `1`: a solid fill in the fill colour;
+- `1`: a solid fill in the fill colour, the background fill colour at `+0x58`;
+- `2`: a solid fill in the foreground fill colour, the u16 at `+0x56`. The 6 such nodes of the rosetta corpus, in
+  plug-in objects, hold foreground 257 (black) and background 256 (white), and each reference fills them black: a box
+  as a `SOLID` with no outline, a polygon as a `HATCH` under its outline, and an arc as a pie `HATCH` under the arc.
+  None is masked. The exporter writes these black fills; a class-held pattern 2 and other foreground colours are not
+  measured;
 - negative: the negated ref of a fill resource. The resource's type says which kind:
   - type 66, a hatch (below);
   - type 120, a gradient: u16 stop count at `+0x52`, then 24-byte stops from `+0x54`, each an f64
@@ -240,7 +246,7 @@ the colour's RGB from the document colour table. A hatch fill pattern (type 66) 
 `LINE` segments clipped to the outline, in the node's pen and line weight.
 
 Sources: `nodeLineStyle`, `unstroked`, `unstrokedLine`, `nodeLineweight`, `dxfLineweight`, `nodePen`, `penIndex`,
-`nodeFill`, `ColourTable`, `findColourTable`, `colourSections`, `tablePen`, `fillResource`, `gradientColours`,
+`nodeFill`, `foregroundFill`, `foregroundBox`, `foregroundArc`, `emitPieHatch`, `ColourTable`, `findColourTable`, `colourSections`, `tablePen`, `fillResource`, `gradientColours`,
 `gradientAxis`, `imageFillFrame`, `maskOutline`, `emitWipeout`, `hatchOutline`, `hatchColour` and `class_def_node`
 in `src/writer2d.zig`; `fillPattern`, `solidFill`, `hatchPageUnits`, `hatchLevelCount`, `hatchLevel`, `hatchDef`,
 `patternFill` and `holeContour` in `src/complete_export.zig`; `emitPatternHatch` in `src/placement.zig`.

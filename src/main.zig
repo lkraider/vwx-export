@@ -23,6 +23,7 @@ const builtin = @import("builtin");
 pub const cc = @import("csg_curves.zig");
 pub const bsa = @import("bspline.zig");
 pub const b_assoc = @import("bspline_assoc.zig");
+pub const sab_mesh = @import("sab_mesh.zig");
 pub const dxf_read = @import("dxf_read.zig");
 const commands = @import("commands.zig");
 const solid_inspect = @import("solid_inspect.zig");
@@ -143,6 +144,11 @@ pub const growRec = writer2d.growRec;
 pub const growZ = writer2d.growZ;
 pub const hatchColour = writer2d.hatchColour;
 pub const hatchOutline = writer2d.hatchOutline;
+pub const foregroundBox = writer2d.foregroundBox;
+pub const foregroundArc = writer2d.foregroundArc;
+pub const blackForeground = writer2d.blackForeground;
+pub const emitPieHatch = writer2d.emitPieHatch;
+pub const black_fill = writer2d.black_fill;
 pub const hatchPath = writer2d.hatchPath;
 pub const imageFillFrame = writer2d.imageFillFrame;
 pub const isPlaneTable = writer2d.isPlaneTable;
@@ -400,6 +406,13 @@ pub const writeInsertFull = record_attrs.writeInsertFull;
 pub const writeInsertPlaced = record_attrs.writeInsertPlaced;
 pub const writeMarkerBody = record_attrs.writeMarkerBody;
 pub const classPen = writer2d.classPen;
+pub const emitNodeWipeout = writer2d.emitNodeWipeout;
+pub const setLineType = writer2d.setLineType;
+pub const ltOr = writer2d.ltOr;
+pub const LineType = writer2d.LineType;
+pub const LineTypes = writer2d.LineTypes;
+pub const decodeDashStyle = writer2d.decodeDashStyle;
+pub const classLineType = writer2d.classLineType;
 pub const layer_name_chars = writer2d.layer_name_chars;
 pub const filled_arrow_length = record_attrs.filled_arrow_length;
 pub const arrowScale = record_attrs.arrowScale;
@@ -526,6 +539,7 @@ pub const testMul = dxf_read.testMul;
 pub const testMultiPrism = dxf_read.testMultiPrism;
 pub const testOccurrencesAlloc = dxf_read.testOccurrencesAlloc;
 pub const testPatternPlugin = dxf_read.testPatternPlugin;
+pub const testPatternPluginStyled = dxf_read.testPatternPluginStyled;
 pub const testPlace = dxf_read.testPlace;
 pub const testPlanDef = dxf_read.testPlanDef;
 pub const testPlanarGroupStream = dxf_read.testPlanarGroupStream;
@@ -569,12 +583,14 @@ pub const Dir = Io.Dir;
 pub const Allocator = std.mem.Allocator;
 pub const ArrayList = std.ArrayList;
 
-pub const version = "0.1.0";
+/// The release version. It equals `.version` in build.zig.zon, which a test checks.
+pub const version = "0.2.0";
 
 const usage_text =
     \\vwx-export — Vectorworks (.vwx) inspector and DXF exporter
     \\
     \\usage: vwx-export <command> <file.vwx> [args]
+    \\       vwx-export --version     print the version
     \\
     \\commands:
     \\  info     <file>            header fields + content inventory
@@ -1037,10 +1053,13 @@ pub const Timings = struct {
         self.phases[self.n] = .{ .name = name, .ns = ns, .bytes = bytes };
         self.n += 1;
     }
-    /// Written to **stderr**, always. Timings are diagnostic metadata, not output:
+    /// Written to **stderr** by every command run. Timings are diagnostic metadata, not output:
     /// keeping them off stdout is what lets the same run also be diffed against a
     /// committed expectation while every run still reports where its time went.
     pub fn report(self: *Timings, file_bytes: usize) void {
+        // A unit test that runs a command writes nothing to stderr: `zig build test` reports any
+        // test output as a failed command.
+        if (builtin.is_test) return;
         var ebuf: [1 << 12]u8 = undefined;
         var e = Out{ .io = self.io, .file = Io.File.stderr(), .buf = &ebuf };
         defer e.flush() catch {};
@@ -1125,6 +1144,10 @@ pub fn run(init: std.process.Init) !void {
     const cmd = args.next() orelse return usage(io);
     if (std.mem.eql(u8, cmd, "help") or std.mem.eql(u8, cmd, "--help") or std.mem.eql(u8, cmd, "-h")) {
         Io.File.stderr().writeStreamingAll(io, usage_text) catch {};
+        return;
+    }
+    if (std.mem.eql(u8, cmd, "--version") or std.mem.eql(u8, cmd, "version")) {
+        try Io.File.stdout().writeStreamingAll(io, "vwx-export " ++ version ++ "\n");
         return;
     }
     if (!knownCommand(cmd)) {
@@ -1822,6 +1845,13 @@ pub var text_styles_used: u4 = 0;
 /// mode, so an object's pen colour reaches the DXF as Vectorworks writes it.
 pub var pen_table: ?ColourTable = null;
 
+/// The dash styles of the document an export writes (`LineTypes`), or null outside an export.
+pub var line_types: ?*LineTypes = null;
+
+/// The group 6 value of the node being written, set by `emitNode` and `emitNodeWipeout` for the
+/// length of one node. Null keeps each writer's own value: ByLayer, or Continuous in match mode.
+pub var cur_ltype: ?[]const u8 = null;
+
 /// The colour table whose colours a solid fill may take, outside `fill_colours`. Every `dxf`
 /// export sets it. Pens take `pen_table`.
 pub var fill_table: ?ColourTable = null;
@@ -2342,6 +2372,7 @@ test "solidReport: a truncated stream reports the nodes parseTree reads, and the
 
 test {
     _ = writer2d;
+    _ = sab_mesh;
     _ = placement;
     _ = complete_export;
     _ = record_attrs;
@@ -3852,5 +3883,17 @@ test "cmdInfo, cmdStrings, cmdMedia and cmdPoints reject a file whose declared b
     const got = try tmp.dir.readFileAlloc(io, "out.txt", gpa, .unlimited);
     defer gpa.free(got);
     try std.testing.expect(got.len > 5000);
+}
+
+test "version equals .version in build.zig.zon" {
+    // The test reads build.zig.zon from the repository root, where `zig build test` runs; a run
+    // from elsewhere that cannot read it skips.
+    const a = std.testing.allocator;
+    const zon = Dir.cwd().readFileAlloc(std.testing.io, "build.zig.zon", a, .unlimited) catch return error.SkipZigTest;
+    defer a.free(zon);
+    const key = ".version = \"";
+    const at = (std.mem.indexOf(u8, zon, key) orelse return error.TestUnexpectedResult) + key.len;
+    const end = std.mem.indexOfScalarPos(u8, zon, at, '"') orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings(zon[at..end], version);
 }
 

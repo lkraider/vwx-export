@@ -10,7 +10,12 @@ ACIS stream, hex encoded.  LibreDWG never surfaces these, and it is why
 with it can be reduced to real solid geometry.
 
 The default mode scans the ACIS payload for position vectors and prints a
-vertex cloud and bounding box.  Scanned points are filtered by the caller's
+vertex cloud and bounding box. Each body's points are placed by its SAB transform
+record (sab_transform), so the bbox, --obj and --json are in drawing coordinates. A
+body whose transform record cannot be read keeps body-local points; the output says
+how many. Two limits remain: a body inside a block definition is in that block's
+coordinates (its INSERT places it, and this tool reads no INSERT), and the scan takes
+every position token, the root points of surface records included, not only vertices.  Scanned points are filtered by the caller's
 coordinate window so the primitive's own parameter values (radii, angles) do
 not pollute the cloud.
 
@@ -136,6 +141,41 @@ def collect_asm_records(groups):
 
 
 POSITION_PATTERN = re.compile(rb'\x0c\xff\xff\xff\xff\x13')
+
+
+def sab_transform(blob):
+    """The transform record of a SAB stream as (r, t, scale), or None.
+
+    vwx-export writes each body's points relative to a centre and puts the centre in the
+    body's `transform` record, as the text token
+    `a b c d e f g h i tx ty tz scale no_rotate no_reflect no_shear`
+    (tag 0x12, u32 length, text). The rows (a b c), (d e f), (g h i) are the images of
+    the x, y and z axes, so a body point p goes to scale * (p.x*row0 + p.y*row1 + p.z*row2) + t.
+    A stream whose transform record is not in that form returns None, and its points
+    stay body-local.
+    """
+    i = blob.find(b'transform')
+    if i < 0:
+        return None
+    j = blob.find(b'\x12', i)
+    if j < 0 or j + 5 > len(blob):
+        return None
+    n = struct.unpack_from('<I', blob, j + 1)[0]
+    try:
+        f = [float(x) for x in blob[j + 5:j + 5 + n].decode('latin-1').split()[:13]]
+    except ValueError:
+        return None
+    if len(f) < 13:
+        return None
+    return [f[0:3], f[3:6], f[6:9]], f[9:12], f[12]
+
+
+def apply_transform(pts, tr):
+    """The points `pts` placed by the transform `tr` of sab_transform, or `pts` for None."""
+    if tr is None:
+        return pts
+    r, t, s = tr
+    return [tuple(s * (x * r[0][k] + y * r[1][k] + z * r[2][k]) + t[k] for k in range(3)) for x, y, z in pts]
 
 
 def scan_points(blob, max_coord):
@@ -612,9 +652,11 @@ def main():
     per_blob = []
     for i, rec in enumerate(asm):
         blob = rec['data']
-        pts = scan_points(blob, max_coord)
+        tr = sab_transform(blob)
+        pts = apply_transform(scan_points(blob, max_coord), tr)
         per_blob.append({'index': i, 'handle': rec['handle'], 'bytes': len(blob),
-                         'declared': rec['length'], 'points': len(pts)})
+                         'declared': rec['length'], 'points': len(pts),
+                         'placed': tr is not None})
         all_pts.extend(pts)
         if dump_dir:
             import os
@@ -627,6 +669,10 @@ def main():
         zs = [p[2] for p in all_pts]
         bbox = [[min(xs), min(ys), min(zs)], [max(xs), max(ys), max(zs)]]
         print(f'points: {len(all_pts)}')
+        local = sum(1 for b in per_blob if not b['placed'])
+        if local:
+            print(f'note: {local} of {len(per_blob)} bodies have no readable transform record; '
+                  'their points are body-local, so the bbox mixes frames')
         print(f'bbox min: {bbox[0]}')
         print(f'bbox max: {bbox[1]}')
         print(f'extent:   {[round(b - a, 3) for a, b in zip(*bbox)]}')

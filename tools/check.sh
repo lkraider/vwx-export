@@ -20,10 +20,11 @@
 #              tests/stubs and of each document in tests/public, and the document unit of each unit
 #              fixture, against tests/golden.
 #              tools/make_synthetic.py and tools/make_unit_fixtures.py write the fixtures for each run.
-#   cli        an unrecognised flag writes no file and exits non-zero; a valid export writes one
+#   cli        --version prints build.zig.zon's version; an unrecognised flag writes no file and exits
+#              non-zero; a valid export writes one
 #   exitcodes  the exit status of every command on malformed inputs made from a rosetta source
 #              (tools/lib/corpus/fuzz.py --check): truncations, byte flips, node header flips
-#   selftests  the cases of tests/compare, tests/render, tests/solid-visual and tests/solid-placement
+#   selftests  the cases of tests/compare, tests/render, tests/solid-visual, tests/solid-placement and tests/acis
 #   coverage   docs/COVERAGE.md is what tools/coverage.py writes from the committed scoreboards
 #   rosetta    tools/rosetta-check.sh in the default and match modes, each against its committed
 #              scoreboard; a worse row fails. The corpus must be the one the scoreboards are pinned
@@ -41,6 +42,8 @@
 set -u
 
 BIN=vwx-export
+# Zig names the Windows binary vwx-export.exe.
+case $(uname -s) in MINGW* | MSYS* | CYGWIN*) BIN=vwx-export.exe ;; esac
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 VWX=${VWX:-$ROOT/zig-out/bin/$BIN}
 GOLD=$ROOT/tests/golden
@@ -118,12 +121,14 @@ fi
 # test: src/main.zig and every module it imports. Some rules have no instance in any document
 # here (a layer name that dxfName changes), and these tests are the only thing that runs them.
 # test-check: the complete-export checker and its synthetic fixtures. test-raster: the raster that
-# the render and solid-visual selftests load; it imports nothing from src/.
+# the render and solid-visual selftests load; it imports nothing from src/. A test that writes to
+# stderr fails the step: zig prints it as a failed command even when every test passes.
 if want tests; then
     for t in test test-check test-raster; do
         if [ -z "${ZIG:-}" ]; then
             bad "zig build $t (zig is not on PATH)"
-        elif (cd "$ROOT" && "$ZIG" build "$t" --summary all) > "$WORK/$t.out" 2>&1; then
+        elif (cd "$ROOT" && "$ZIG" build "$t" --summary all) > "$WORK/$t.out" 2>&1 &&
+            ! grep -q '^failed command' "$WORK/$t.out"; then
             ok "zig build $t ($(grep -o '[0-9]*/[0-9]* tests passed' "$WORK/$t.out" | tail -1))"
         else
             bad "zig build $t"
@@ -255,6 +260,11 @@ if want goldens; then
             golden "$n sections --list" "$n.list.txt" "$WORK/$n.list"
             "$VWX" decode "$f" > "$WORK/$n.decode" 2>/dev/null || true
             golden "$n decode" "$n.decode.txt" "$WORK/$n.decode"
+            if [ -e "$GOLD/$n.dxf.txt" ]; then
+                mkdir -p "$WORK/$n-dxf"
+                (cd "$WORK/$n-dxf" && "$VWX" dxf "$f" out.dxf) > "$WORK/$n.dxf" 2>/dev/null || true
+                golden "$n dxf" "$n.dxf.txt" "$WORK/$n.dxf"
+            fi
         done
         [ "$np" -gt 0 ] || bad "public documents (no tests/public/*.vwx)"
     fi
@@ -266,6 +276,17 @@ ros=$(rosetta_dir "$ROOT")
 ros_case=annotation.dimension.linear
 
 if want cli; then
+    # --version prints the version that build.zig.zon declares.
+    label="--version"
+    if binary "$label"; then
+        zon=$(sed -n 's/^ *\.version = "\(.*\)",$/\1/p' "$ROOT/build.zig.zon")
+        got=$("$VWX" --version 2> /dev/null) && st=0 || st=$?
+        if [ "$st" -eq 0 ] && [ -n "$zon" ] && [ "$got" = "vwx-export $zon" ]; then
+            ok "$label (vwx-export $zon)"
+        else
+            bad "$label (printed '$got', exit $st; build.zig.zon says '$zon')"
+        fi
+    fi
     label="unrecognised arguments"
     src=$ros/sources/$ros_case.vwx
     d=$WORK/bad-args
@@ -405,7 +426,7 @@ if want selftests; then
         fi
     fi
     # Each case count is exact, so a case that stops running fails.
-    for s in "solid visual:tests/solid-visual/run.sh:27" "solid placement:tests/solid-placement/run.sh:67"; do
+    for s in "solid visual:tests/solid-visual/run.sh:27" "solid placement:tests/solid-placement/run.sh:67" "acis placement:tests/acis/run.py:3"; do
         name=${s%%:*}
         rest=${s#*:}
         run=${rest%%:*}

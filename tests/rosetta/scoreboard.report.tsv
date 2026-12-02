@@ -2,9 +2,7 @@ kind	node_type	status	reason	detail	rows	cases	first_case
 graphic	81	omitted	missing_dxf_mapping	td81 light: no LIGHT writer	1	1	spatial.light.point
 object	24	omitted	missing_decoder	uneven_levels; wire no_result	1	1	plugin.combined.11
 object	24	omitted	missing_topology	degenerate; wire no_result	15	1	plugin.combined.14
-object	34	fallback	missing_decoder	curved_face; spline_solid declined: wire_only edge_ends	1	1	spatial.sweep.pitch
 object	34	omitted	missing_topology	bad_sections; spline_solid declined: wire_only face_loop; wire section_absent	3	3	plugin.combined.06
-object	34	omitted	missing_topology	bad_sections; spline_solid declined: wire_only other_face; wire section_absent	1	1	solid.sweep.circle
 object	34	omitted	missing_topology	no_result; wire no_result	12	4	plugin.combined.02
 object	38	omitted	missing_topology	no_result; wire no_result	16	3	plugin.combined.10
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only chart_closed	2	2	plugin.combined.04
@@ -14,7 +12,7 @@ object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only fit_normal	1	1	plugin.combined.05a
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only intersection_edge	1	1	solid.cylinder.subtract_sphere
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only lump_ring	1	1	plugin.combined.01
-object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only pcurve_foot	2	2	option.fill.texture_on_extrude
+object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only pcurve_foot	1	1	plugin.combined.05a
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only ring_cone	6	2	plugin.combined.01
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only ring_cylinder	4	3	plugin.combined.03
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only ring_edge	1	1	plugin.combined.12

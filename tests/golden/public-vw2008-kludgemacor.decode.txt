@@ -1,14 +1,14 @@
 decode
   body     nodes (uncompressed)  start 0x000008ec  bytes 95506  end 0x00017dfe
-  layout   header 40 bytes  type-76 tag at +40 6/6  widened 58 nodes to 80  +4 at +136 in 0  stream 98074 bytes
-  layout   fields moved to the 80-byte header; reference list 13 references; 0 empty type-128 nodes after rectangles left out; 46 records and 4 lists of other types not read
+  layout   header 40 bytes  type-76 tag at +40 6/6  widened 58 nodes to 80  +4 at +136 in 6  stream 100672 bytes
+  layout   fields moved to the 80-byte header; reference list 13 references; 0 empty type-128 nodes after rectangles left out; 19 records and 3 lists of other types not read
   file     size 0x00017dfe
   self-check body-ends-at-EOF ok
   trees LE 1 top-level from 1 validated  bytes 10  strings 0  depth 0
   trees BE 25 top-level from 25 validated  bytes 250  strings 0  depth 0
-  trees candidates 98065  rejected 98039
+  trees candidates 100663  rejected 100637
   strings  FF FE markers 2  inside a tree 0
-  nodes    58 walked  44 with the +8 marker  end 0x00017f1a
+  nodes    58 walked  44 with the +8 marker  end 0x00018940
   nodetype 0:6 3:4 6:4 17:8 18:1 21:2 30:1 31:1 33:1 44:1 47:2 48:3 49:1 51:1 54:1 55:1 57:1 62:1 74:1 76:6 78:1 79:1 80:1 88:1 94:2 112:2 119:1 124:1 127:1
   layernode 1 records  1 design  0 sheet
   self-check layer-records-parsed 1/1

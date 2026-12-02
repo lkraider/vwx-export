@@ -6,19 +6,28 @@ proof, differences the scoreboard reads as equal or does not read, and the limit
 
 ### Open points
 
-- **Vectorworks 2008 documents.** vwx-export writes the layers of a Vectorworks 2008 document (format tokens
-  `VW12.5` and `VW13.0`) and nothing drawn on them. Its nodes have a 40-byte header and shorter records
-  (docs/format/nodes.md). Layer kind and visibility are not read in that layout, so every layer is a visible design
-  layer, and the report names each record type that is not read, with its count. `solid` and `visible` exit 2 on
-  it. `info` and `sections` read its header, and `decode` reads its node chain, and all 15 documents published in https://github.com/brudgers/VectorScriptTools (Unlicense)
+- **Vectorworks 2008 documents.** vwx-export writes the layers, the class definitions, the symbols, groups, plug-in
+  objects and records, and the lines, 2D loci, rectangles, polygons, polylines, rounded rectangles, arcs, end markers,
+  texts and extrudes of a Vectorworks 2008 document (format tokens `VW12.5` and `VW13.0`), and leaves out the other
+  record types and what sits inside unmapped containers. Its nodes have a 40-byte header and shorter records
+  (docs/format/nodes.md). Layer name and scale are read, while layer kind and visibility are not read in that layout,
+  so every layer is a visible design layer, and the report names each record type that is not read, with its count.
+  `solid` and `visible` exit 2 on it. `info` and `sections` read its header, and `decode` reads its node chain, and all 15 documents published in https://github.com/brudgers/VectorScriptTools (Unlicense)
   decode to the end of the file. Six of them hold empty header-only nodes of type 128 after rectangles, whose
   purpose is not read; `decode` leaves them out and counts them. The documents measured against Vectorworks'
   own DXF span format tokens `VW20.0.2` to `VW24.0.0`, and two published `VW20.0.1` documents decode; other
   versions are untested.
-- **Hidden content.** Vectorworks writes hidden layers and classes as visible content when its export shows
-  hidden content. The default export writes it as well, on switched-off layers: the plan form on
-  `<layer> (hidden)` and the 3D form on `<layer> (3D) (hidden)`. A viewer shows it only after turning those layers
-  on. `--match-vectorworks` leaves out everything that goes on those layers.
+- **Hidden content.** With `--match-vectorworks`, design layers saved hidden are left out, as Vectorworks' DXF
+  export does with Export set to All Visible Design Layers (`container.layer.hidden_design`). Vectorworks can also
+  export with All Design Layers; how it writes hidden layers then is not verifiable here, because no reference made
+  with that setting is in the corpus. A document with a hidden design layer holding an object, with its DXF exported
+  under each Export choice, would settle it: attach them to a GitHub issue. Without `--match-vectorworks`, hidden
+  layers are written, with `(hidden)` in the layer name. Their 3D form goes on `<layer> (3D) (hidden)`. A hidden
+  class's objects are written on those switched-off layers too, and a viewer shows them only after turning the
+  layers on. When Vectorworks exports classes as layers with hidden classes shown, it writes a hidden class's
+  objects on its class layer, frozen (`container.symbol.hidden_class_2d`); with hidden classes as saved, it leaves
+  them out. `--match-vectorworks --classes-as-layers` writes them on the frozen class layer in the same way, and
+  `--match-vectorworks` alone leaves them out.
 - **Text ascent.** A text's insertion point depends on its font's ascent, which the file does not store. The
   default, 0.900, fits the texts of the rosetta corpus. Some documents fit 0.905, and their texts land 0.5 % of the
   text height off; `--text-ascent=0.905` places them.
@@ -30,11 +39,6 @@ proof, differences the scoreboard reads as equal or does not read, and the limit
   show. It reads the viewports placed directly on the sheet. A viewport inside a group or a plug-in object on the
   sheet is not read, so a design layer that only such a viewport shows is left out. No reference export measures
   this case: none of the rosetta sources places a viewport inside a group or plug-in.
-- **Dashed line types.** A line, polygon or other outline drawn with a dash style is written as a solid line.
-  Vectorworks writes the dash pattern as an LTYPE and uses it on the object, as in `resource.linetype.dashed`. The
-  pattern is known: the style's resource node (type 96) holds the segment ends in inches, and their differences give
-  Vectorworks' LTYPE elements. The export does not write it: the line type would have to reach every outline it
-  writes, in both export modes.
 - **Closed 3D polygons.** A 3D polygon is written closed only when bit 0 of its closed byte is set. Vectorworks
   draws `plugin.combined.13`'s path polygon and `spatial.poly3d.asym` that way. The same rule writes the 5 Bezier
   polygons of the Roadway object in `plugin.combined.13` open. Vectorworks draws those as filled faces, so no

@@ -1520,12 +1520,29 @@ fn nearestSample(s: Surface, place: Place, p: V3) Error!Inverted {
 
 const Inverted = struct { u: f64, v: f64, dist: f64 };
 
-/// Gauss-Newton steps from the sample (`best_u`, `best_v`) at distance `best`. The sample
-/// returns when the steps end farther from `p`.
+/// The Gauss-Newton result from the sample (`best_u`, `best_v`) at distance `best`. When
+/// Gauss-Newton got stuck (see `gaussNewton`), the damped result replaces it if that lies
+/// clearly closer to `p`: under half the distance and more than 1e-12·(1 + |p|) closer.
+/// Where plain Gauss-Newton converges its result keeps, and the damped steps do not run.
 fn refine(s: Surface, place: Place, p: V3, best_u: f64, best_v: f64, best: f64) Error!Inverted {
+    var stuck = false;
+    const g = try gaussNewton(s, place, p, best_u, best_v, best, &stuck);
+    if (!stuck or g.dist <= 1e-12 * (1 + norm(p))) return g;
+    const m = try damped(s, place, p, best_u, best_v, best);
+    if (m.dist < 0.5 * g.dist and g.dist - m.dist > 1e-12 * (1 + norm(p))) return m;
+    return g;
+}
+
+/// Gauss-Newton steps from the sample (`best_u`, `best_v`) at distance `best`. The sample
+/// returns when the steps end farther from `p`. The steps stop at a singular system and at
+/// the domain edges, so a sample at a pole or on a seam can stay far from the nearest point.
+/// `stuck` is set when the steps stopped at a singular system, when the last step was cut at
+/// the seam of a closed direction, or after the last step without converging.
+fn gaussNewton(s: Surface, place: Place, p: V3, best_u: f64, best_v: f64, best: f64, stuck: *bool) Error!Inverted {
     const r = s.domain();
     var u = best_u;
     var v = best_v;
+    stuck.* = true;
     for (0..50) |_| {
         const dv = try s.derivs(u, v);
         const q = place.apply(dv[0]);
@@ -1539,19 +1556,124 @@ fn refine(s: Surface, place: Place, p: V3, best_u: f64, best_v: f64, best: f64) 
         const b1 = dot(su, e);
         const b2 = dot(sv, e);
         const det = a11 * a22 - a12 * a12;
-        if (!(@abs(det) > 0)) break;
+        if (!(@abs(det) > 0)) {
+            stuck.* = true;
+            break;
+        }
         const du = (b1 * a22 - b2 * a12) / det;
         const dvv = (a11 * b2 - a12 * b1) / det;
         const nu = std.math.clamp(u + du, r.u0, r.u1);
         const nv = std.math.clamp(v + dvv, r.v0, r.v1);
         const done = @abs(nu - u) <= 1e-15 * @max(1, @abs(u)) and @abs(nv - v) <= 1e-15 * @max(1, @abs(v));
+        stuck.* = s.closed_u and u + du != nu or s.closed_v and v + dvv != nv;
         u = nu;
         v = nv;
         if (done) break;
-    }
+    } else stuck.* = true;
     const d = norm(sub(place.apply(try s.eval(u, v)), p));
     if (d < best) return .{ .u = u, .v = v, .dist = d };
     return .{ .u = best_u, .v = best_v, .dist = best };
+}
+
+/// Damped Gauss-Newton (Levenberg-Marquardt) steps from the sample (`best_u`, `best_v`) at
+/// distance `best`. A step is kept only when it brings the surface point closer to `p`; a
+/// refused step, or a singular system such as at a sphere pole where one derivative
+/// vanishes, raises the damping. On a surface closed in u or v a step across the seam
+/// continues on the other side of the domain; elsewhere a step stops at the domain edge.
+/// The sample returns when the steps end no closer to `p`.
+fn damped(s: Surface, place: Place, p: V3, best_u: f64, best_v: f64, best: f64) Error!Inverted {
+    const r = s.domain();
+    var u = best_u;
+    var v = best_v;
+    var d = best;
+    var lam: f64 = 0;
+    var dv = try s.derivs(u, v);
+    // At a pole, where one derivative vanishes, every value of that parameter gives the
+    // same point and the steps cannot choose it. The nearest of 64 points on a small ring
+    // just inside the pole chooses it, and the steps start there.
+    {
+        const a11 = dot(dv[1], dv[1]);
+        const a22 = dot(dv[2], dv[2]);
+        const pole_u = a11 <= 1e-20 * a22; // u collapses: the ring runs along u
+        const pole_v = a22 <= 1e-20 * a11;
+        if (pole_u != pole_v) {
+            const lo = if (pole_u) r.v0 else r.u0;
+            const hi = if (pole_u) r.v1 else r.u1;
+            const at = if (pole_u) v else u;
+            const in = std.math.clamp(at + (if (at - lo < hi - at) @as(f64, 1e-4) else -1e-4) * (hi - lo), lo, hi);
+            const rlo = if (pole_u) r.u0 else r.v0;
+            const rhi = if (pole_u) r.u1 else r.v1;
+            var bt: f64 = 0;
+            var bd = std.math.inf(f64);
+            for (0..64) |k| {
+                const t = rlo + (rhi - rlo) * @as(f64, @floatFromInt(k)) / 64;
+                const x = if (pole_u) try s.eval(t, in) else try s.eval(in, t);
+                const dd = norm(sub(place.apply(x), p));
+                if (dd < bd) {
+                    bd = dd;
+                    bt = t;
+                }
+            }
+            // The steps start from the ring even when it lies farther than the pole: the
+            // result still returns the sample unless the steps end closer.
+            if (pole_u) {
+                u = bt;
+                v = in;
+            } else {
+                u = in;
+                v = bt;
+            }
+            d = bd;
+            dv = try s.derivs(u, v);
+        }
+    }
+    for (0..100) |_| {
+        const q = place.apply(dv[0]);
+        const su = scl(dv[1], place.scale);
+        const sv = scl(dv[2], place.scale);
+        const e = sub(p, q);
+        // Gauss-Newton on |S(u,v) - p|^2, with lam·max(a11, a22) added to the diagonal.
+        const a11 = dot(su, su);
+        const a12 = dot(su, sv);
+        const a22 = dot(sv, sv);
+        const b1 = dot(su, e);
+        const b2 = dot(sv, e);
+        const mu = lam * @max(a11, a22);
+        const det = (a11 + mu) * (a22 + mu) - a12 * a12;
+        if (!(@abs(det) > 0) or !std.math.isFinite(det)) {
+            if (lam > 0 or !(@max(a11, a22) > 0)) break;
+            lam = 1e-3;
+            continue;
+        }
+        const du = (b1 * (a22 + mu) - b2 * a12) / det;
+        const dvv = ((a11 + mu) * b2 - a12 * b1) / det;
+        if (!std.math.isFinite(du) or !std.math.isFinite(dvv)) break;
+        if (@abs(du) <= 1e-15 * @max(1, @abs(u)) and @abs(dvv) <= 1e-15 * @max(1, @abs(v))) break;
+        const nu = stepIn(u + du, r.u0, r.u1, s.closed_u);
+        const nv = stepIn(v + dvv, r.v0, r.v1, s.closed_v);
+        if (nu == u and nv == v) break;
+        const ndv = try s.derivs(nu, nv);
+        const nd = norm(sub(place.apply(ndv[0]), p));
+        if (nd < d) {
+            u = nu;
+            v = nv;
+            d = nd;
+            dv = ndv;
+            lam = if (lam > 1e-12) lam / 10 else 0;
+        } else {
+            lam = if (lam > 0) lam * 10 else 1e-3;
+            if (lam > 1e12) break;
+        }
+    }
+    if (d < best) return .{ .u = u, .v = v, .dist = d };
+    return .{ .u = best_u, .v = best_v, .dist = best };
+}
+
+/// The parameter `x` in [lo, hi]: wrapped by the period on a closed direction, clamped
+/// otherwise. `x` is finite.
+fn stepIn(x: f64, lo: f64, hi: f64, closed: bool) f64 {
+    if (closed and (x < lo or x > hi)) return std.math.clamp(lo + @mod(x - lo, hi - lo), lo, hi);
+    return std.math.clamp(x, lo, hi);
 }
 
 /// A plane in document coordinates through `p` with normal `n`.
@@ -2748,6 +2870,59 @@ test "proved: a rational cylinder of radius 1000 mm bounds the dense sag above t
     try testing.expect(radial > m.deviation);
     try testing.expect(dense >= radial);
     try testing.expect(m.proved.? >= dense);
+}
+
+/// A whole rational sphere of radius `r` about `c`: u runs once around z from the +x seam,
+/// v from the south pole to the north pole. The caller frees it.
+fn testSphere(a: Allocator, c: V3, r: f64) !Surface {
+    const h = @sqrt(0.5);
+    // Circle in xy and half circle in (radius, z), each with its weights.
+    const cu = [9][3]f64{ .{ 1, 0, 1 }, .{ 1, 1, h }, .{ 0, 1, 1 }, .{ -1, 1, h }, .{ -1, 0, 1 }, .{ -1, -1, h }, .{ 0, -1, 1 }, .{ 1, -1, h }, .{ 1, 0, 1 } };
+    const cv = [5][3]f64{ .{ 0, -1, 1 }, .{ 1, -1, h }, .{ 1, 0, 1 }, .{ 1, 1, h }, .{ 0, 1, 1 } };
+    var net: [9 * 5 * 4]f64 = undefined;
+    for (cu, 0..) |pu, i| for (cv, 0..) |pv, j| {
+        const w = pu[2] * pv[2];
+        const p = V3{ c[0] + r * pv[0] * pu[0], c[1] + r * pv[0] * pu[1], c[2] + r * pv[1] };
+        net[(i * 5 + j) * 4 ..][0..4].* = .{ w * p[0], w * p[1], w * p[2], w };
+    };
+    return Surface.init(a, .{
+        .u_degree = 2,
+        .v_degree = 2,
+        .n_u = 9,
+        .n_v = 5,
+        .vertex_dim = 4,
+        .rational = true,
+        .u_closed = true,
+        .vertices = &net,
+        .u_mult = &.{ 3, 2, 2, 2, 3 },
+        .v_mult = &.{ 3, 2, 3 },
+        .u_knots = &.{ 0, 0.25, 0.5, 0.75, 1 },
+        .v_knots = &.{ 0, 0.5, 1 },
+    });
+}
+
+test "invert: points on a sphere near its poles and on its seam invert onto the sphere" {
+    const a = testing.allocator;
+    const c = V3{ 29, 16.5, 12.75 };
+    const r = 7.5;
+    const s = try testSphere(a, c, r);
+    defer s.deinit(a);
+    const place = Place{ .scale = 1, .offset = .{ 0, 0, 0 } };
+    // Polar angles from the north and south poles, azimuths on and off the seam.
+    for ([_]f64{ 0, 1e-6, 1e-4, 1e-3, 1e-2, 0.05, 0.2 }) |t| {
+        for ([_]f64{ 0, 1e-9, 0.3, 1.5, std.math.pi, 6.2, 2 * std.math.pi - 1e-9 }) |az| {
+            for ([_]f64{ 1, -1 }) |pole| {
+                const p = V3{ c[0] + r * @sin(t) * @cos(az), c[1] + r * @sin(t) * @sin(az), c[2] + pole * r * @cos(t) };
+                const iv = try invert(s, place, p);
+                try testing.expect(iv.dist <= 1e-9);
+            }
+        }
+    }
+    // The equator on the seam and beside it.
+    for ([_]f64{ 0, 1e-12, 1e-7, 2 * std.math.pi - 1e-7 }) |az| {
+        const p = V3{ c[0] + r * @cos(az), c[1] + r * @sin(az), c[2] };
+        try testing.expect((try invert(s, place, p)).dist <= 1e-9);
+    }
 }
 
 test "invert: the pruned scan finds the nearest sample of the full scan" {

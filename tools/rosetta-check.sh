@@ -302,6 +302,8 @@ if [ -n "$MATCH" ] && [ "${1:-}" = compare ]; then
 fi
 . "$ROOT/tools/rosetta-corpus.sh"
 ROSETTA_DIR=$(rosetta_dir "$ROOT")
+# Zig names the Windows binary vwx-export.exe.
+case $(uname -s) in MINGW* | MSYS* | CYGWIN*) VWX=${VWX:-$ROOT/zig-out/bin/vwx-export.exe} ;; esac
 VWX=${VWX:-$ROOT/zig-out/bin/vwx-export}
 . "$ROOT/tools/vwx-tmp.sh"
 OUT=${1:-$ROOT/tests/rosetta/${MATCH:+match/}scoreboard.tsv}

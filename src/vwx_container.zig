@@ -1057,12 +1057,125 @@ pub const vw2008_unread = 126;
 pub const vw2008_unread_list = 117;
 
 /// The `vw2008_header` record types whose payloads `widenNodes` maps: the terminator, the layer
-/// (rewritten) and the reference list (rewritten).
+/// (rewritten), the reference list (rewritten), the record format and record (rewritten), the
+/// resource folders (54, 92), the name table (rewritten), the font table (rewritten), the
+/// attached tag record (76, widened when `gtap` or `gorp`), the class definition (rewritten),
+/// the end-marker record (125), and the graphic and container records of `vw2008PrefixType`.
 pub fn vw2008Mapped(t: u8) bool {
     return switch (t) {
-        0, 31, 33 => true,
+        0, 31, 33, 47, 48, 54, 55, 74, 76, 92, 94, 125 => true,
+        else => vw2008PrefixType(t),
+    };
+}
+
+/// The graphic and container records whose `vw2008_header` payload starts with the 16-byte
+/// attribute prefix (`widenPrefix2008`): line (2), rectangle (3), polygon (5), arc (6), text
+/// (10), group (11), rounded rectangle (13), symbol instance (15), symbol definition (16), 2D
+/// locus (17), polyline (21), extrude (24), lattice (42) and plug-in object (86).
+fn vw2008PrefixType(t: u8) bool {
+    return switch (t) {
+        2, 3, 5, 6, 10, 11, 13, 15, 16, 17, 21, 24, 42, 86 => true,
         else => false,
     };
+}
+
+/// Whether `body`, the payload of a `vw2008_header` polygon (type 5, `step = 16`) or polyline
+/// (type 21, `step = 36`) after its header, has the measured `52 + step × n` layout.
+fn validPoly2008(body: []const u8, step: usize) bool {
+    if (body.len < 52 + step) return false;
+    const n = @as(usize, std.mem.readInt(u16, body[50..52], .little));
+    return n > 0 and body.len == 52 + step * n;
+}
+
+/// The 2008 and 80-byte fixed-area widths of a record format (type 47) whose `body` after the
+/// 40-byte header has `count` 28-byte fields from `+12`, or null when a field offset disagrees.
+const FormatWidths2008 = struct { count: u32, w2008: u16, w80: u16 };
+
+fn formatWidths2008(body: []const u8) ?FormatWidths2008 {
+    if (body.len < 12) return null;
+    const count = std.mem.readInt(u32, body[0..4], .little);
+    if (count > 1024 or body.len < 12 + 28 * @as(usize, count)) return null;
+    var w2008: usize = 0;
+    var w80: usize = 0;
+    for (0..@as(usize, count)) |k| {
+        const fb = body[12 + 28 * k ..][0..28];
+        const style = std.mem.readInt(u16, fb[0..2], .little);
+        const fo = @as(usize, std.mem.readInt(u16, fb[2..4], .little));
+        if (fo != w2008 or fb[6] > 20) return null;
+        const step80: usize = switch (style) {
+            27 => 1,
+            2, 28 => 2,
+            3, 7, 10, 11, 20, 21, 22 => 10,
+            4, 8, 9, 14, 18, 19 => 8,
+            else => 4,
+        };
+        w2008 += if (step80 == 8) 4 else step80;
+        w80 += step80;
+    }
+    if (w2008 > 0xffff or w80 > 0xffff) return null;
+    return .{ .count = count, .w2008 = @intCast(w2008), .w80 = @intCast(w80) };
+}
+
+/// Whether `body`, the payload of a `vw2008_header` record (type 48) after its header, matches
+/// the format `fw` of its format ref at `+0`, with every text slice inside `body`.
+fn validRecord2008(body: []const u8, fmt_body: []const u8, fw: FormatWidths2008) bool {
+    if (body.len < 6 + @as(usize, fw.w2008)) return false;
+    for (0..@as(usize, fw.count)) |k| {
+        const fb = fmt_body[12 + 28 * k ..][0..28];
+        const style = std.mem.readInt(u16, fb[0..2], .little);
+        const fo = @as(usize, std.mem.readInt(u16, fb[2..4], .little));
+        switch (style) {
+            4, 8, 9, 14, 18, 19 => {
+                const ln = @as(usize, std.mem.readInt(u16, body[6 + fo ..][0..2], .little));
+                const so = @as(usize, std.mem.readInt(u16, body[6 + fo + 2 ..][0..2], .little));
+                if (so < fw.w2008 or 6 + so + ln > body.len) return false;
+            },
+            else => {},
+        }
+    }
+    return true;
+}
+
+/// Whether `body`, the payload of a `vw2008_header` lattice node (type 42) after its header, has
+/// the measured `24 + 24 × cols × rows` layout.
+fn validLattice2008(body: []const u8) bool {
+    if (body.len < 24) return false;
+    const cols = @as(usize, std.mem.readInt(u16, body[20..22], .little));
+    const rows = @as(usize, std.mem.readInt(u16, body[22..24], .little));
+    return cols > 0 and rows > 0 and cols * rows <= 0xffff and body.len == 24 + 24 * cols * rows;
+}
+
+/// Whether `body`, the payload of a `vw2008_header` text node (type 10) after its header, has the
+/// measured `166 + 2L + 18S + 4R + 10T + 10n` layout.
+fn validText2008(body: []const u8) bool {
+    if (body.len < 166) return false;
+    const nt = @as(usize, std.mem.readInt(u16, body[72..74], .little));
+    const n = @as(usize, std.mem.readInt(u16, body[74..76], .little));
+    const nl = @as(usize, std.mem.readInt(u16, body[160..162], .little));
+    const ns = @as(usize, std.mem.readInt(u16, body[162..164], .little));
+    const nr = @as(usize, std.mem.readInt(u16, body[164..166], .little));
+    if (n == 0 or n > 4096) return false;
+    return body.len == 166 + 2 * nl + 18 * ns + 4 * nr + 10 * nt + 10 * n;
+}
+
+/// The 24-byte attribute prefix of an 80-byte graphic record from the 16-byte one `p` of a
+/// `vw2008_header` record. Measured over the 1,719 lines, loci, rectangles and arcs of 15
+/// documents, each field matches the one the readers take at 80-byte offsets:
+///
+/// | field | 16-byte | 24-byte |
+/// |---|---|---|
+/// | line style (0 none, 2 solid) | `+0`, i8 | `+0`, i32 (`+0x50`) |
+/// | line weight in mils (2 to 39) | `+1`, u8 | `+4`, u16 (`+0x54`) |
+/// | colours and pen, `64 64` | `+2`, 10 bytes | `+6`, 10 bytes (`+0x56` to `+0x5f`) |
+/// | fill pattern (0 or 1) | `+12`, i16 | `+20`, i32 (`+0x64`) |
+/// | zero in every record | `+14`, 2 bytes | `+16`, 4 bytes (`+0x60`) |
+fn widenPrefix2008(p: *const [16]u8, o: *[24]u8) void {
+    @memset(o, 0);
+    std.mem.writeInt(i32, o[0..4], @as(i8, @bitCast(p[0])), .little);
+    std.mem.writeInt(u16, o[4..6], p[1], .little);
+    @memcpy(o[6..16], p[2..12]);
+    @memcpy(o[16..18], p[14..16]);
+    std.mem.writeInt(i32, o[20..24], std.mem.readInt(i16, p[12..14], .little), .little);
 }
 
 /// The document's own type of the node at `off`: header +4 for a `vw2008_unread` or
@@ -1085,12 +1198,18 @@ fn isVw2008Empty(n: []const u8, prev: u8) bool {
 /// polylines and 8 of its 891 boxes. With 4
 /// zero bytes inserted there, all 96 old polylines satisfy `size == 144 + 36n` with
 /// `n` at +142, and all 3 old boxes are 188 bytes with a unit vector at +156. As
-/// stored, none does. Types 6, 11, 54, 57, 65 and 78 are also 4
-/// bytes shorter in those files, but no field of theirs was checked, so they are
-/// left as stored.
+/// stored, none does. A plug-in object (td86) under the 56-byte header is 348
+/// bytes where VW24 holds 433: with 4 zero bytes at +136, its 16-byte block, its 80 bytes of
+/// boxes, the `ffffffff` word and the 9×f64 matrix and 3×f64 translation sit where VW24 holds
+/// them (`+140`, `+156`, `+236`, `+240`, `+312`) in all 8 plug-ins of one VW21 document. No
+/// 72-byte header document here holds a plug-in, and VW23 plug-ins under the 80-byte header
+/// already hold the 4 bytes, so `payload_gap_56_types` takes it for the 56-byte header only.
+/// Types 6, 11, 54, 57, 65 and 78 are also 4 bytes shorter in those files, but no field of
+/// theirs was checked, so they are left as stored.
 const payload_gap_at = 136;
 
 const payload_gap_types = [_]u8{ 3, 21 };
+const payload_gap_56_types = [_]u8{86};
 
 fn detectLayout(stream: []const u8) NodeLayout {
     if (detect2008(stream)) |lay| return lay;
@@ -1162,7 +1281,9 @@ fn widenNodes(gpa: Allocator, stream: []const u8, lay: *NodeLayout, dst: *ArrayL
         const body = stream[off + lay.header .. off + size];
         var grow = pad;
         const split = payload_gap_at - 80;
-        if (std.mem.indexOfScalar(u8, &payload_gap_types, stream[off + 25]) != null and body.len >= split) {
+        const gap = std.mem.indexOfScalar(u8, &payload_gap_types, stream[off + 25]) != null or
+            (lay.header == 56 and std.mem.indexOfScalar(u8, &payload_gap_56_types, stream[off + 25]) != null);
+        if (gap and body.len >= split) {
             try dst.appendSlice(gpa, body[0..split]);
             try dst.appendNTimes(gpa, 0, 4);
             try dst.appendSlice(gpa, body[split..]);
@@ -1190,6 +1311,45 @@ fn widen2008(gpa: Allocator, stream: []const u8, lay: *NodeLayout, dst: *ArrayLi
     const h = vw2008_header;
     var off: usize = 0;
     var prev: u8 = 0;
+    // The open child lists, innermost last: whether each was opened by a `vw2008_unread_list`
+    // node, and how many of those are open. Everything inside one is unread too.
+    var lists: std.ArrayList(bool) = .empty;
+    defer lists.deinit(gpa);
+    var unread_open: usize = 0;
+    const ExtrudeState = struct {
+        z: [16]u8,
+        pending_rect: ?usize = null,
+    };
+    var extrudes: std.ArrayList(?ExtrudeState) = .empty;
+    defer extrudes.deinit(gpa);
+    const FormatState = struct {
+        body: []const u8,
+        fw: FormatWidths2008,
+    };
+    var formats = std.AutoHashMap(u16, FormatState).init(gpa);
+    defer formats.deinit();
+    {
+        var sc: usize = 0;
+        var sprev: u8 = 0;
+        while (sc + h <= stream.len) {
+            const sz = @as(usize, std.mem.readInt(u32, stream[sc..][0..4], .little));
+            if (sz < h or sc + sz > stream.len) break;
+            const sn = stream[sc .. sc + sz];
+            if (isVw2008Empty(sn, sprev)) {
+                sprev = vw2008_empty;
+                sc += sz;
+                continue;
+            }
+            sprev = sn[13];
+            if (sn[13] == 47) {
+                const ref = std.mem.readInt(u16, sn[14..16], .little);
+                if (ref != 0 and !formats.contains(ref)) if (formatWidths2008(sn[h..])) |fw| {
+                    try formats.put(ref, .{ .body = sn[h..], .fw = fw });
+                };
+            }
+            sc += sz;
+        }
+    }
     while (off + h <= stream.len) {
         const size = @as(usize, std.mem.readInt(u32, stream[off..][0..4], .little));
         if (size < h or off + size > stream.len) break;
@@ -1201,6 +1361,16 @@ fn widen2008(gpa: Allocator, stream: []const u8, lay: *NodeLayout, dst: *ArrayLi
             continue;
         }
         prev = n[13];
+        if (extrudes.items.len > 0) if (extrudes.items[extrudes.items.len - 1]) |*ex| {
+            if (ex.pending_rect) |ro| {
+                if (n[13] == 42 and validLattice2008(n[h..])) {
+                    ex.pending_rect = null;
+                } else if (n[13] == 0 or n[13] == 3) {
+                    try appendSyntheticLattice2008(gpa, dst, ro, ex.z);
+                    ex.pending_rect = null;
+                }
+            }
+        };
         const at = dst.items.len;
         try dst.appendNTimes(gpa, 0, 80);
         const w = dst.items[at..][0..80];
@@ -1209,17 +1379,51 @@ fn widen2008(gpa: Allocator, stream: []const u8, lay: *NodeLayout, dst: *ArrayLi
         w[24] = n[12];
         w[25] = n[13];
         // A type above 127 keeps its byte, so the walk stops there.
-        if (n[13] <= 127 and !vw2008Mapped(n[13])) {
+        const count = if (n.len >= h + 8) std.mem.readInt(u32, n[h..][0..4], .little) else 0;
+        const fcount = if (n.len >= h + 4) std.mem.readInt(u16, n[h..][0..2], .little) else 0;
+        const fmt47 = if (n[13] == 47) formatWidths2008(n[h..]) else null;
+        const rec48_fmt = if (n[13] == 48 and n.len >= h + 6 and count <= 0xffff) formats.get(@intCast(count)) else null;
+        const bad_table = (n[13] == 47 and fmt47 == null) or
+            (n[13] == 48 and (rec48_fmt == null or !validRecord2008(n[h..], rec48_fmt.?.body, rec48_fmt.?.fw))) or
+            (n[13] == 54 and n.len != h + 56) or
+            (n[13] == 55 and (n.len < h + 4 + 68 or n.len != h + 4 + 68 * (@as(usize, count) + 1))) or
+            (n[13] == 74 and (n.len < h + 2 + 262 or n.len != h + 2 + 262 * @as(usize, fcount) or std.mem.readInt(u16, n[h + 2 ..][0..2], .little) != 0)) or
+            (n[13] == 76 and !(n.len == h + 4 and (std.mem.eql(u8, n[h..][0..4], "gtap") or std.mem.eql(u8, n[h..][0..4], "gorp")))) or
+            (n[13] == 92 and n.len != h + 56) or
+            (n[13] == 94 and n.len != h + 68) or
+            (n[13] == 125 and (n.len != h + 20 or unread_open != 0));
+        const short = vw2008PrefixType(n[13]) and (n.len < h + 16 or unread_open != 0 or
+            (n[13] == 5 and !validPoly2008(n[h..], 16)) or
+            (n[13] == 10 and !validText2008(n[h..])) or
+            (n[13] == 11 and n.len != h + 104) or
+            (n[13] == 13 and n.len != h + 112) or
+            (n[13] == 15 and n.len != h + 162) or
+            (n[13] == 16 and n.len != h + 242) or
+            (n[13] == 21 and !validPoly2008(n[h..], 36)) or
+            (n[13] == 24 and n.len != h + 224) or
+            (n[13] == 42 and !validLattice2008(n[h..])) or
+            (n[13] == 86 and n.len != h + 252));
+        const opens = main.isPrGroup(n[13]);
+        if (n[13] != 0 and n[13] <= 127 and (!vw2008Mapped(n[13]) or bad_table or short)) {
             w[4] = n[13];
-            w[25] = if (main.isPrGroup(n[13])) vw2008_unread_list else vw2008_unread;
-            if (w[25] == vw2008_unread_list) lay.unread_lists += 1 else lay.unread += 1;
+            w[25] = if (opens) vw2008_unread_list else vw2008_unread;
+            if (opens) lay.unread_lists += 1 else lay.unread += 1;
+        }
+        if (n[13] == 0) {
+            if (lists.pop()) |was| unread_open -= @intFromBool(was);
+            _ = extrudes.pop();
+        } else if (opens) {
+            try lists.append(gpa, w[25] == vw2008_unread_list);
+            unread_open += @intFromBool(w[25] == vw2008_unread_list);
+            try extrudes.append(gpa, if (w[25] == 24) .{ .z = n[h + 204 ..][0..16].* } else null);
         }
         @memcpy(w[26..38], n[14..26]);
         std.mem.writeInt(u64, w[38..46], std.mem.readInt(u32, n[26..30], .little), .little);
         @memcpy(w[46..56], n[30..40]);
         const body = n[h..];
-        const count = if (body.len >= 8) std.mem.readInt(u32, body[0..4], .little) else 0;
-        if (n[13] == 33 and body.len >= 8 and body.len == 4 + 4 * (@as(usize, count) + 1)) {
+        // A retyped record is copied as stored: nothing reads it.
+        const kept = w[25] == n[13];
+        if (kept and n[13] == 33 and body.len >= 8 and body.len == 4 + 4 * (@as(usize, count) + 1)) {
             var cb: [4]u8 = undefined;
             std.mem.writeInt(u32, &cb, count + 1, .little);
             try dst.appendSlice(gpa, &cb);
@@ -1229,12 +1433,53 @@ fn widen2008(gpa: Allocator, stream: []const u8, lay: *NodeLayout, dst: *ArrayLi
                 try dst.appendSlice(gpa, &e);
             }
             lay.refs = count + 1;
-        } else if (n[13] == 31) {
+        } else if (kept and n[13] == 31) {
             try appendLayer2008(gpa, dst, body);
+        } else if (kept and n[13] == 47) {
+            try appendRecordFormat2008(gpa, dst, body, fmt47.?);
+        } else if (kept and n[13] == 48) {
+            try appendRecord2008(gpa, dst, body, rec48_fmt.?.body, rec48_fmt.?.fw);
+        } else if (kept and n[13] == 55) {
+            try appendNameTable2008(gpa, dst, body, count);
+        } else if (kept and n[13] == 74) {
+            try appendFontTable2008(gpa, dst, body, fcount);
+        } else if (kept and n[13] == 94) {
+            try appendClass2008(gpa, dst, body[0..68]);
+        } else if (kept and n[13] == 10) {
+            try appendText2008(gpa, dst, body);
+            lay.gap_filled += 1;
+        } else if (kept and n[13] == 15) {
+            try appendSymbolInstance2008(gpa, dst, body[0..162]);
+            lay.gap_filled += 1;
+        } else if (kept and n[13] == 16) {
+            try appendSymbolDef2008(gpa, dst, body[0..242]);
+            lay.gap_filled += 1;
+        } else if (kept and n[13] == 24) {
+            try appendExtrude2008(gpa, dst, body[0..224]);
+            lay.gap_filled += 1;
+        } else if (kept and n[13] == 42) {
+            try appendLattice2008(gpa, dst, body);
+        } else if (kept and n[13] == 86) {
+            try appendPlugin2008(gpa, dst, body[0..252]);
+            lay.gap_filled += 1;
+        } else if (kept and vw2008PrefixType(n[13])) {
+            var pre: [24]u8 = undefined;
+            widenPrefix2008(body[0..16], &pre);
+            try dst.appendSlice(gpa, &pre);
+            const split = payload_gap_at - 80 - 24 + 16;
+            if ((n[13] == 3 or n[13] == 5 or n[13] == 11 or n[13] == 13 or n[13] == 21) and body.len >= split) {
+                try dst.appendSlice(gpa, body[16..split]);
+                try dst.appendNTimes(gpa, 0, 4);
+                try dst.appendSlice(gpa, body[split..]);
+                lay.gap_filled += 1;
+            } else try dst.appendSlice(gpa, body[16..]);
         } else {
             try dst.appendSlice(gpa, body);
         }
         std.mem.writeInt(u32, dst.items[at..][0..4], @intCast(dst.items.len - at), .little);
+        if (kept and n[13] == 3 and dst.items.len - at == 188 and extrudes.items.len > 0) {
+            if (extrudes.items[extrudes.items.len - 1]) |*ex| ex.pending_rect = at;
+        }
         lay.widened += 1;
         off += size;
     }
@@ -1242,9 +1487,10 @@ fn widen2008(gpa: Allocator, stream: []const u8, lay: *NodeLayout, dst: *ArrayLi
 }
 
 /// The record of a `vw2008_header` layer, `body` after its header, appended to `dst` as the
-/// VW20/VW21 layer record that `findPascalLayerName` reads: the Pascal name at +204, the design
-/// kind 1 at `pascal_layer_kind_at`, and zero elsewhere, so the layer is visible at elevation 0.
-/// The name is the Pascal string at body +108; its kind and visibility are not read.
+/// VW20/VW21 layer record that `findPascalLayerName` reads: the Pascal name at +204, the layer
+/// scale from body +204 at +268 (`pascal_layer_scale_at`) with `pascal_layer_scale_mark` at +4,
+/// the design kind 1 at `pascal_layer_kind_at`, and zero elsewhere, so the layer is visible at
+/// elevation 0. The name is the Pascal string at body +108; its kind and visibility are not read.
 fn appendLayer2008(gpa: Allocator, dst: *ArrayList(u8), body: []const u8) !void {
     const at = dst.items.len - 80;
     try dst.appendNTimes(gpa, 0, pascal_layer_record - 80);
@@ -1254,7 +1500,319 @@ fn appendLayer2008(gpa: Allocator, dst: *ArrayList(u8), body: []const u8) !void 
         r[pascal_layer_name_at] = @intCast(nl);
         @memcpy(r[pascal_layer_name_at + 1 ..][0..nl], body[109..][0..nl]);
     }
+    if (body.len >= 212) {
+        r[4] = pascal_layer_scale_mark;
+        @memcpy(r[pascal_layer_scale_at..][0..8], body[204..212]);
+    }
     r[pascal_layer_kind_at] = 1;
+}
+
+/// The name table (type 55) of a `vw2008_header` document, `body` after its header, appended to
+/// `dst` as the 80-byte layout that `parseNameTable` reads. In all 15 documents `body` has length
+/// `4 + 68(count + 1)`: a `u32` entry count at `+0`, a 68-byte zero slot at `+4`, and `count`
+/// 68-byte slots from `+72`, each holding a `u32` ref at `+0` and a Pascal string of up to 63
+/// bytes at `+4`. The 80-byte record holds `count + 1` at `+88`, then from `+92` one `(u32 ref,
+/// u32 byte_len, utf16le, u16 0)` entry per slot, padded to at least 104 bytes.
+fn appendNameTable2008(gpa: Allocator, dst: *ArrayList(u8), body: []const u8, count: u32) !void {
+    const at = dst.items.len - 80;
+    try dst.appendNTimes(gpa, 0, 12);
+    std.mem.writeInt(u32, dst.items[at + 88 ..][0..4], count + 1, .little);
+    for (1..@as(usize, count) + 1) |k| {
+        const slot = body[4 + 68 * k ..][0..68];
+        const nl = @min(@as(usize, slot[4]), 63);
+        var head: [8]u8 = undefined;
+        @memcpy(head[0..4], slot[0..4]);
+        std.mem.writeInt(u32, head[4..8], @intCast(2 * (nl + 1)), .little);
+        try dst.appendSlice(gpa, &head);
+        for (slot[5..][0..nl]) |c| {
+            const u = [2]u8{ c, 0 };
+            try dst.appendSlice(gpa, &u);
+        }
+        try dst.appendNTimes(gpa, 0, 2);
+    }
+    if (dst.items.len - at < 104) try dst.appendNTimes(gpa, 0, 104 - (dst.items.len - at));
+}
+
+/// The class definition (type 94) of a `vw2008_header` document, `body` of 68 bytes after its
+/// header, appended to `dst` as the 188-byte record that `class_visibility` and `writer2d` read.
+/// Measured over all 226 class records in the 15 documents:
+///
+/// | field | 68-byte body | 188-byte node |
+/// |---|---|---|
+/// | use-at-creation (`0x80` bit) | `+0`, u8 | `+80`, u8 |
+/// | fill foreground & background | `+2`, 2×u16 | `+82`, 2×u16 |
+/// | pen foreground & background | `+6`, 2×u16 | `+86`, 2×u16 |
+/// | line style (2 solid, <0 dash) | `+10`, i8 | `+90`, i32 |
+/// | line weight in mils (2 to 20) | `+11`, u8 | `+94`, u16 |
+/// | fill pattern (0, 1, 2) | `+12`, i16 | `+96`, i32 |
+/// | visibility (0 visible, -1 hidden) | `+66`, i16 | `+182`, i16 |
+fn appendClass2008(gpa: Allocator, dst: *ArrayList(u8), body: *const [68]u8) !void {
+    const at = dst.items.len - 80;
+    try dst.appendNTimes(gpa, 0, main.class_visibility.record_size - 80);
+    const r = dst.items[at..][0..main.class_visibility.record_size];
+    r[80] = body[0];
+    @memcpy(r[82..90], body[2..10]);
+    std.mem.writeInt(i32, r[90..94], @as(i8, @bitCast(body[10])), .little);
+    std.mem.writeInt(u16, r[94..96], body[11], .little);
+    std.mem.writeInt(i32, r[96..100], std.mem.readInt(i16, body[12..14], .little), .little);
+    @memcpy(r[main.class_visibility.visibility_at..][0..2], body[66..68]);
+}
+
+/// The font table (type 74) of a `vw2008_header` document, `body` after its header, appended to
+/// `dst` as the `82 + 518 × count` layout that `findFontTable` reads. In all 15 documents `body`
+/// has length `2 + 262 × count`: a `u16` entry count at `+0`, then `count` 262-byte entries from
+/// `+2`, each holding `u16 0` at `+0`, a `u16` font id at `+2`, and a Pascal font name at `+4`.
+fn appendFontTable2008(gpa: Allocator, dst: *ArrayList(u8), body: []const u8, count: u16) !void {
+    try dst.appendSlice(gpa, body[0..2]);
+    for (0..@as(usize, count)) |i| {
+        const slot = body[2 + 262 * i ..][0..262];
+        var e = [_]u8{0} ** 518;
+        @memcpy(e[0..4], slot[0..4]);
+        const nl = @min(@as(usize, slot[4]), 255);
+        for (slot[5..][0..nl], 0..) |c, j| std.mem.writeInt(u16, e[4 + 2 * j ..][0..2], c, .little);
+        try dst.appendSlice(gpa, &e);
+    }
+}
+
+/// A text record (type 10) of a `vw2008_header` document, `body` after its header, appended to
+/// `dst` as the `262 + 2L + 38S + 4R + 10T + 10n` layout that `emitNode` reads. Measured over all
+/// 422 text records in the 15 documents:
+/// - `body[0..16]` is the 16-byte attribute prefix (`widenPrefix2008` -> `+80..+104`);
+/// - `body[16..48]` is the 4×f64 header box (`+104..+136`), followed by the 4-byte gap at `+136`;
+/// - `body[48..140]` is the 24 zero bytes, `u16` tab count `T`, `u16` char count `n`, `(y, x)`
+///   alignment point, `(sin, cos)` baseline unit vector, and 28 frame bytes (`+140..+232`);
+/// - `body[140]` and `body[141]` are the vertical (1, 3, 5) and horizontal (1, 2, 3) alignment
+///   bytes (`+232`, `+233`);
+/// - `body[160..166]` holds the `u16` counts `L`, `S`, `R` (`+256..+262`);
+/// - from `body[166]`: `2L` line starts, `18S` style records (each holding `u16` font index at
+///   `+4`, `u8` face bits at `+6`, and `f64` world text size at `+10`, widened to 38 bytes with
+///   font at `+16`, face at `+18`, and size at `+22`), `4R` style runs, `10T` tab stops, `8n`
+///   advance widths, and `2n` UTF-16LE units.
+fn appendText2008(gpa: Allocator, dst: *ArrayList(u8), body: []const u8) !void {
+    var pre: [24]u8 = undefined;
+    widenPrefix2008(body[0..16], &pre);
+    try dst.appendSlice(gpa, &pre);
+    try dst.appendSlice(gpa, body[16..48]);
+    try dst.appendNTimes(gpa, 0, 4);
+    try dst.appendSlice(gpa, body[48..140]);
+    try dst.appendSlice(gpa, body[140..160]);
+    try dst.appendNTimes(gpa, 0, 4);
+    try dst.appendSlice(gpa, body[160..166]);
+    const nl = @as(usize, std.mem.readInt(u16, body[160..162], .little));
+    const ns = @as(usize, std.mem.readInt(u16, body[162..164], .little));
+    const st_at = 166 + 2 * nl;
+    try dst.appendSlice(gpa, body[166..st_at]);
+    for (0..ns) |s| {
+        const sr = body[st_at + 18 * s ..][0..18];
+        var w = [_]u8{0} ** 38;
+        @memcpy(w[16..18], sr[4..6]);
+        w[18] = sr[6];
+        @memcpy(w[20..22], sr[8..10]);
+        @memcpy(w[22..30], sr[10..18]);
+        try dst.appendSlice(gpa, &w);
+    }
+    try dst.appendSlice(gpa, body[st_at + 18 * ns ..]);
+}
+
+/// An extrude record (type 24) of a `vw2008_header` document, `body` of 224 bytes after its
+/// header, appended to `dst` as the 324-byte record that `readPrism` and `readMultiPrism` read.
+/// Measured over all 241 extrude records in the 15 documents:
+/// - `body[0..16]` is the 16-byte attribute prefix (`widenPrefix2008` -> `+80..+104`);
+/// - `body[16..48]` is the 4×f64 header box (`+104..+136`), followed by the 4-byte gap at `+136`;
+/// - `body[48..104]` is the 8-byte link and 6×f64 3D box (`+140..+196`), followed by an 8-byte
+///   gap at `+196..+204`;
+/// - `body[104..176]` is the 9×f64 rotation matrix `M` (`+204..+276`) and `body[176..200]` is the
+///   3×f64 translation `t` (`+276..+300`);
+/// - `body[200..224]` holds `u32 0`, `f64 z0`, `f64 z1` and `i32 -1` (`+300..+324`).
+fn appendExtrude2008(gpa: Allocator, dst: *ArrayList(u8), body: *const [224]u8) !void {
+    var pre: [24]u8 = undefined;
+    widenPrefix2008(body[0..16], &pre);
+    try dst.appendSlice(gpa, &pre);
+    try dst.appendSlice(gpa, body[16..48]);
+    try dst.appendNTimes(gpa, 0, 4);
+    try dst.appendSlice(gpa, body[48..104]);
+    try dst.appendNTimes(gpa, 0, 8);
+    try dst.appendSlice(gpa, body[104..224]);
+}
+
+/// A vertex lattice record (type 42) of a `vw2008_header` document, `body` after its header,
+/// appended to `dst` as the `114 + 24n` layout that `prismFromLattice` and `multiLattice` read.
+/// Measured over all 107 lattice records in the 15 documents: `body[0..16]` is the 16-byte
+/// attribute prefix (`+80..+104`), `body[16..20]` holds 4 flag bytes (`+104..+108`), `body[20..22]`
+/// holds the `u16` column count `c` (`+108`), `body[22..24]` holds the `u16` row count `r` (`+110`),
+/// and `body[24..]` holds `c × r` 3D points `(x, y, z)`; the 80-byte layout inserts `u16 n = c × r`
+/// at `+112`.
+fn appendLattice2008(gpa: Allocator, dst: *ArrayList(u8), body: []const u8) !void {
+    var pre: [24]u8 = undefined;
+    widenPrefix2008(body[0..16], &pre);
+    try dst.appendSlice(gpa, &pre);
+    try dst.appendSlice(gpa, body[16..24]);
+    const cols = std.mem.readInt(u16, body[20..22], .little);
+    const rows = std.mem.readInt(u16, body[22..24], .little);
+    var nb: [2]u8 = undefined;
+    std.mem.writeInt(u16, &nb, cols * rows, .little);
+    try dst.appendSlice(gpa, &nb);
+    try dst.appendSlice(gpa, body[24..]);
+}
+
+/// A synthetic 4×2 vertex lattice node (type 42, 306 bytes) appended to `dst` for the widened
+/// rectangle (type 3) at `rect_off` inside a `vw2008_header` extrude whose `z0, z1` bytes are `z`,
+/// when the document omitted the cached lattice child after that rectangle (156 of the 241
+/// extrudes in the 15 documents). When a stored lattice is present (107 of 107), its 4 columns are
+/// `q[3], q[2], q[1], q[0]` of `boxCorners` at `z0` and `z1`.
+fn appendSyntheticLattice2008(gpa: Allocator, dst: *ArrayList(u8), rect_off: usize, z: [16]u8) !void {
+    var q: [4]main.Pt = undefined;
+    if (!main.boxCorners(dst.items, rect_off, 1.0, &q)) return;
+    const at = dst.items.len;
+    try dst.appendNTimes(gpa, 0, 114 + 24 * 8);
+    const node = dst.items[at..][0 .. 114 + 24 * 8];
+    std.mem.writeInt(u32, node[0..4], 114 + 24 * 8, .little);
+    @memcpy(node[8..12], &NODE_MAGIC);
+    node[25] = 42;
+    @memcpy(node[38..46], dst.items[rect_off + 38 ..][0..8]);
+    @memcpy(node[80..104], dst.items[rect_off + 80 ..][0..24]);
+    node[107] = 0x0c;
+    std.mem.writeInt(u16, node[108..110], 4, .little);
+    std.mem.writeInt(u16, node[110..112], 2, .little);
+    std.mem.writeInt(u16, node[112..114], 8, .little);
+    for ([_]usize{ 3, 2, 1, 0 }, 0..) |qi, c| {
+        for (0..2) |r| {
+            const p = node[114 + 24 * (2 * c + r) ..][0..24];
+            std.mem.writeInt(u64, p[0..8], @bitCast(q[qi].x), .little);
+            std.mem.writeInt(u64, p[8..16], @bitCast(q[qi].y), .little);
+            @memcpy(p[16..24], z[8 * r ..][0..8]);
+        }
+    }
+}
+
+/// A symbol instance record (type 15) of a `vw2008_header` document, `body` of 162 bytes after
+/// its header, appended to `dst` as the 280-byte record that `symbolDefAddr` and
+/// `instancePlacement` read. Measured over all 4 instances in the 15 documents: `body[0..16]` is
+/// the 16-byte attribute prefix (`+80..+104`), `body[16..48]` is the 4×f64 header box
+/// (`+104..+136`), followed by the 4-byte gap at `+136`, `body[48..50]` is `u16 0` (`+140..+142`),
+/// `body[50..54]` is the `u32` definition ref (`+142..+146`), `body[54..58]` is `u32 0`
+/// (`+146..+150`), `body[58..130]` is the 9×f64 matrix `M` (`+150..+222`), `body[130..154]` is the
+/// 3×f64 translation `t` (`+222..+246`), `body[154..162]` sits at `+246..+254`, and `+254..+280`
+/// holds scale type 1 (unit scale).
+fn appendSymbolInstance2008(gpa: Allocator, dst: *ArrayList(u8), body: *const [162]u8) !void {
+    var pre: [24]u8 = undefined;
+    widenPrefix2008(body[0..16], &pre);
+    try dst.appendSlice(gpa, &pre);
+    try dst.appendSlice(gpa, body[16..48]);
+    try dst.appendNTimes(gpa, 0, 4);
+    try dst.appendSlice(gpa, body[48..162]);
+    var sc = [_]u8{0} ** 26;
+    std.mem.writeInt(u16, sc[0..2], 1, .little);
+    try dst.appendSlice(gpa, &sc);
+}
+
+/// A symbol definition record (type 16) of a `vw2008_header` document, `body` of 242 bytes after
+/// its header, appended to `dst` as the 372-byte record that `attdefPoint` reads. `body[0..16]`
+/// is the 16-byte attribute prefix (`+80..+104`), `body[16..48]` is the 4×f64 header box
+/// (`+104..+136`), followed by the 4-byte gap at `+136`, and `body[48..242]` is padded to 372
+/// bytes.
+fn appendSymbolDef2008(gpa: Allocator, dst: *ArrayList(u8), body: *const [242]u8) !void {
+    var pre: [24]u8 = undefined;
+    widenPrefix2008(body[0..16], &pre);
+    try dst.appendSlice(gpa, &pre);
+    try dst.appendSlice(gpa, body[16..48]);
+    try dst.appendNTimes(gpa, 0, 4);
+    try dst.appendSlice(gpa, body[48..242]);
+    try dst.appendNTimes(gpa, 0, 38);
+}
+
+/// A plug-in object record (type 86) of a `vw2008_header` document, `body` of 252 bytes after its
+/// header, appended to `dst` as the 352-byte record that `writePluginInsert`, `pluginNestedKey`
+/// and `calloutLeader` read. Measured over all 20 plug-in records in the 15 documents:
+/// `body[0..16]` is the 16-byte attribute prefix (`+80..+104`), `body[16..48]` is the 4×f64
+/// header box (`+104..+136`), followed by the 4-byte gap at `+136`, `body[48..140]` is the 3D box
+/// and local box (`+140..+232`), followed by an 8-byte gap at `+232..+240`, `body[140..212]` is
+/// the 9×f64 matrix `M` (`+240..+312`), `body[212..236]` is the 3×f64 translation `t`
+/// (`+312..+336`), and `body[236..252]` sits at `+336..+352`.
+fn appendPlugin2008(gpa: Allocator, dst: *ArrayList(u8), body: *const [252]u8) !void {
+    var pre: [24]u8 = undefined;
+    widenPrefix2008(body[0..16], &pre);
+    try dst.appendSlice(gpa, &pre);
+    try dst.appendSlice(gpa, body[16..48]);
+    try dst.appendNTimes(gpa, 0, 4);
+    try dst.appendSlice(gpa, body[48..140]);
+    try dst.appendNTimes(gpa, 0, 8);
+    try dst.appendSlice(gpa, body[140..252]);
+}
+
+/// A record format (type 47) of a `vw2008_header` document, `body` after its header, appended to
+/// `dst` as the `96 + 136N` layout that `parseRecordFormats` reads. Measured over all 146 record
+/// formats in the 15 documents: `body[0..4]` is the `u32` field count `N` (`+80`), `body[8..10]`
+/// is the `u16` parameter flag (`+88`), and `body[12 + 28k ..][0..28]` is field `k`, holding the
+/// `u16` style at `+0`, the `u16` 2008 body offset at `+2`, the 2 number-format bytes at `+4..+6`,
+/// and a Pascal field name of up to 20 bytes at `+6`. Each text-like field (styles 4, 8, 9, 14,
+/// 18, 19) grows from 4 bytes (`u16 len, u16 off`) to 8 bytes (`u32 len, u32 off`) in the record
+/// body, so the field's offset in the widened format is shifted accordingly.
+fn appendRecordFormat2008(gpa: Allocator, dst: *ArrayList(u8), body: []const u8, fw: FormatWidths2008) !void {
+    try dst.appendSlice(gpa, body[0..12]);
+    try dst.appendNTimes(gpa, 0, 4);
+    var fo80: u16 = 0;
+    for (0..@as(usize, fw.count)) |k| {
+        const fb = body[12 + 28 * k ..][0..28];
+        const style = std.mem.readInt(u16, fb[0..2], .little);
+        var f = [_]u8{0} ** 136;
+        @memcpy(f[0..2], fb[0..2]);
+        std.mem.writeInt(u16, f[2..4], fo80, .little);
+        @memcpy(f[6..8], fb[4..6]);
+        const nl = @min(@as(usize, fb[6]), 20);
+        for (fb[7..][0..nl], 0..) |c, j| std.mem.writeInt(u16, f[8 + 2 * j ..][0..2], c, .little);
+        try dst.appendSlice(gpa, &f);
+        fo80 += switch (style) {
+            27 => 1,
+            2, 28 => 2,
+            3, 7, 10, 11, 20, 21, 22 => 10,
+            4, 8, 9, 14, 18, 19 => 8,
+            else => 4,
+        };
+    }
+}
+
+/// A record (type 48) of a `vw2008_header` document, `body` after its header, appended to `dst`
+/// as the 80-byte layout that `recordBody` and `fieldValue` read, using its format's `fmt_body`
+/// and `fw`. Measured over all 254 records in the 15 documents: `body[0..4]` is the `u32` format
+/// ref (`+80`), `body[4..6]` is `u16 0` (`+82`), `+84..+86` holds `u16 0` (`n = 0`), fixed-width
+/// fields copy unchanged, and each text-like field (`u16 len, u16 off` from `body + 6`) becomes
+/// `u32 byte_len, u32 byte_off` into the UTF-16LE string area appended after `fw.w80`.
+fn appendRecord2008(gpa: Allocator, dst: *ArrayList(u8), body: []const u8, fmt_body: []const u8, fw: FormatWidths2008) !void {
+    try dst.appendSlice(gpa, body[0..6]);
+    try dst.appendNTimes(gpa, 0, 2);
+    const fixed_at = dst.items.len;
+    try dst.appendNTimes(gpa, 0, fw.w80);
+    var fo80: usize = 0;
+    for (0..@as(usize, fw.count)) |k| {
+        const fb = fmt_body[12 + 28 * k ..][0..28];
+        const style = std.mem.readInt(u16, fb[0..2], .little);
+        const fo2008 = @as(usize, std.mem.readInt(u16, fb[2..4], .little));
+        switch (style) {
+            4, 8, 9, 14, 18, 19 => {
+                const ln = @as(usize, std.mem.readInt(u16, body[6 + fo2008 ..][0..2], .little));
+                const so = @as(usize, std.mem.readInt(u16, body[6 + fo2008 + 2 ..][0..2], .little));
+                const str_off: u32 = @intCast(dst.items.len - fixed_at);
+                std.mem.writeInt(u32, dst.items[fixed_at + fo80 ..][0..4], @intCast(2 * ln), .little);
+                std.mem.writeInt(u32, dst.items[fixed_at + fo80 + 4 ..][0..4], str_off, .little);
+                for (body[6 + so ..][0..ln]) |c| {
+                    const u = [2]u8{ c, 0 };
+                    try dst.appendSlice(gpa, &u);
+                }
+                fo80 += 8;
+            },
+            else => {
+                const w: usize = switch (style) {
+                    27 => 1,
+                    2, 28 => 2,
+                    3, 7, 10, 11, 20, 21, 22 => 10,
+                    else => 4,
+                };
+                @memcpy(dst.items[fixed_at + fo80 ..][0..w], body[6 + fo2008 ..][0..w]);
+                fo80 += w;
+            },
+        }
+    }
 }
 
 /// The stream in the 80-byte layout: `stream` itself, or a widened copy that
@@ -1402,6 +1960,8 @@ const LayerName = struct {
 /// The size of that record after `widenNodes`.
 const pascal_layer_record = 812;
 const pascal_layer_name_at = 204;
+const pascal_layer_scale_at = 268;
+const pascal_layer_scale_mark = 31;
 
 const pascal_layer_kind_at = 614;
 
@@ -1465,6 +2025,7 @@ fn findPascalLayerName(stream: []const u8, off: usize, size: usize) ?LayerName {
         .title_len_at = null,
         .kind_byte = r[pascal_layer_kind_at],
         .z = 0.0,
+        .scale = if (r[4] == pascal_layer_scale_mark) coord(r, pascal_layer_scale_at) else 0,
     };
 }
 
@@ -1978,6 +2539,13 @@ test "findLayerName: the VW20/VW21 record is read only as a design layer with ze
     try std.testing.expectEqual(name.len, ln.len());
     try std.testing.expectEqual(@as(u8, 'D'), ln.char(0));
     try std.testing.expectEqual(@as(?bool, null), ln.hasTitle(&r));
+    // A real VW20/VW21 Pascal layer holds other fields at +268 and zero at +4, so its scale stays 0.
+    std.mem.writeInt(u64, r[pascal_layer_scale_at..][0..8], 0x0000_0000_0046_0000, .little);
+    try std.testing.expectEqual(@as(f64, 0), findLayerName(&r, 0, r.len).?.scale);
+    r[4] = pascal_layer_scale_mark;
+    std.mem.writeInt(u64, r[pascal_layer_scale_at..][0..8], @bitCast(@as(f64, 8.0)), .little);
+    try std.testing.expectEqual(@as(f64, 8.0), findLayerName(&r, 0, r.len).?.scale);
+    r[4] = 0;
 
     r[pascal_layer_kind_at] = 2; // the sheet value is unconfirmed in this layout
     try std.testing.expect(findLayerName(&r, 0, r.len) == null);
@@ -2114,6 +2682,54 @@ fn testNode2008(gpa: Allocator, s: *ArrayList(u8), size: usize, magic: bool, t: 
     return n;
 }
 
+test "widenNodes: a 56-byte header plug-in object (td86) gets the 4 bytes at +136, so its matrix and translation sit at +240 and +312; a 72-byte header one keeps its bytes" {
+    const gpa = std.testing.allocator;
+    for ([_]usize{ 56, 72 }) |h| {
+        var s: ArrayList(u8) = .empty;
+        defer s.deinit(gpa);
+        // A type-76 node tagged TDMD, which makes the layout detectable, then a plug-in whose
+        // body, from the header end, holds as VW21 stores it: the 4×f64 box at +24, the 16-byte
+        // block at +56, 80 bytes of boxes at +72, ffffffff at +152, the matrix at +156 and the
+        // translation (y, x, z) at +228, 268 bytes in all.
+        try s.appendNTimes(gpa, 0, h + 4);
+        std.mem.writeInt(u32, s.items[0..4], @intCast(h + 4), .little);
+        @memcpy(s.items[8..12], &NODE_MAGIC);
+        s.items[25] = 76;
+        @memcpy(s.items[h..][0..4], "TDMD");
+        const at = s.items.len;
+        try s.appendNTimes(gpa, 0, h + 268);
+        const n = s.items[at..];
+        std.mem.writeInt(u32, n[0..4], @intCast(h + 268), .little);
+        @memcpy(n[8..12], &NODE_MAGIC);
+        n[25] = 86;
+        const b = n[h..];
+        @memset(b[152..156], 0xff);
+        for ([_]usize{ 0, 4, 8 }) |i| std.mem.writeInt(u64, b[156 + 8 * i ..][0..8], @bitCast(@as(f64, 1.0)), .little);
+        std.mem.writeInt(u64, b[228..][0..8], @bitCast(@as(f64, -23.25)), .little);
+        std.mem.writeInt(u64, b[236..][0..8], @bitCast(@as(f64, -44.5)), .little);
+
+        var dec: Decoded = .{};
+        defer dec.deinit(gpa);
+        var lay = NodeLayout{};
+        const w = try normaliseLayout(gpa, s.items, &lay, &dec);
+        try std.testing.expectEqual(h, lay.header);
+        const p = 80 + 4;
+        try std.testing.expectEqual(@as(u8, 86), w[p + 25]);
+        if (h == 72) {
+            try std.testing.expectEqual(@as(usize, 0), lay.gap_filled);
+            try std.testing.expectEqual(@as(u32, 348), std.mem.readInt(u32, w[p..][0..4], .little));
+            continue;
+        }
+        try std.testing.expectEqual(@as(usize, 1), lay.gap_filled);
+        try std.testing.expectEqual(@as(u32, 352), std.mem.readInt(u32, w[p..][0..4], .little));
+        try std.testing.expectEqualSlices(u8, &[_]u8{ 0, 0, 0, 0 }, w[p + 136 ..][0..4]);
+        try std.testing.expectEqualSlices(u8, &[_]u8{ 0xff, 0xff, 0xff, 0xff }, w[p + 236 ..][0..4]);
+        for ([_]usize{ 0, 4, 8 }) |i| try std.testing.expectEqual(@as(f64, 1.0), @as(f64, @bitCast(std.mem.readInt(u64, w[p + 240 + 8 * i ..][0..8], .little))));
+        try std.testing.expectEqual(@as(f64, -23.25), @as(f64, @bitCast(std.mem.readInt(u64, w[p + 312 ..][0..8], .little))));
+        try std.testing.expectEqual(@as(f64, -44.5), @as(f64, @bitCast(std.mem.readInt(u64, w[p + 320 ..][0..8], .little))));
+    }
+}
+
 test "widenNodes: a 40-byte header moves to its 80-byte offsets and the reference list widens to u64" {
     const gpa = std.testing.allocator;
     var s: ArrayList(u8) = .empty;
@@ -2138,8 +2754,9 @@ test "widenNodes: a 40-byte header moves to its 80-byte offsets and the referenc
     var lay = NodeLayout{};
     const w = try normaliseLayout(gpa, s.items, &lay, &dec);
     try std.testing.expectEqual(@as(usize, 4), lay.widened);
+    try std.testing.expectEqual(@as(usize, 1), lay.gap_filled);
     try std.testing.expectEqual(@as(usize, 3), lay.refs);
-    try std.testing.expectEqual(@as(usize, 2), lay.unread);
+    try std.testing.expectEqual(@as(usize, 1), lay.unread);
     try std.testing.expectEqual(@as(usize, 0), lay.unread_lists);
     // The reference list: 80 + count + 3 entries of 12 bytes.
     try std.testing.expectEqual(@as(u32, 80 + 4 + 36), std.mem.readInt(u32, w[0..4], .little));
@@ -2158,22 +2775,22 @@ test "widenNodes: a 40-byte header moves to its 80-byte offsets and the referenc
     try std.testing.expectEqual(@as(u8, 76), t76[4]);
     try std.testing.expectEqual(@as(u8, 76), ownType(w, 120));
     try std.testing.expectEqualSlices(u8, "TDMD", t76[80..84]);
-    // The rectangle: no marker, every field at its 80-byte offset, the record as stored, and
-    // unmapped: `vw2008_unread`, type 3 at +4. The u32 at +8 is the u64 at +16.
+    // The rectangle: no marker, every field at its 80-byte offset, its 16-byte prefix widened to 24
+    // and the 4 zero bytes of `payload_gap_at` inserted (80 + 96 + 8 + 4 = 188 bytes).
     const r = w[208..];
-    try std.testing.expectEqual(@as(u32, 80 + 96), std.mem.readInt(u32, r[0..4], .little));
-    try std.testing.expectEqualSlices(u8, &[_]u8{ 3, 0, 0, 0, 0, 0, 0, 0 }, r[4..12]);
+    try std.testing.expectEqual(@as(u32, 188), std.mem.readInt(u32, r[0..4], .little));
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0, 0, 0, 0, 0, 0, 0, 0 }, r[4..12]);
     try std.testing.expectEqual(@as(u64, 0xa1), std.mem.readInt(u64, r[16..24], .little));
-    try std.testing.expectEqualSlices(u8, &[_]u8{ 0xa5, vw2008_unread }, r[24..26]);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0xa5, 3 }, r[24..26]);
     try std.testing.expectEqual(@as(u16, 1), std.mem.readInt(u16, r[26..28], .little));
     try std.testing.expectEqual(@as(u64, 0x16f174e6), std.mem.readInt(u64, r[38..46], .little));
     try std.testing.expectEqual(@as(u8, 0xb1), r[46]);
     try std.testing.expectEqual(@as(u8, 0xb2), r[55]);
     try std.testing.expectEqualSlices(u8, &([_]u8{0} ** 24), r[56..80]);
-    try std.testing.expectEqual(@as(u8, 0xc1), r[80]);
-    try std.testing.expectEqual(@as(u8, 0xc2), r[80 + 95]);
+    try std.testing.expectEqual(@as(i32, -63), std.mem.readInt(i32, r[80..84], .little));
+    try std.testing.expectEqual(@as(u8, 0xc2), r[187]);
     // The terminator ends the stream, and the walk reaches it.
-    try std.testing.expectEqual(@as(usize, 208 + 176 + 80), w.len);
+    try std.testing.expectEqual(@as(usize, 208 + 188 + 80), w.len);
     const walk = try walkNodes(w);
     try std.testing.expectEqual(@as(usize, 4), walk.nodes);
     try std.testing.expectEqual(@as(usize, 3), walk.with_magic);
@@ -2231,12 +2848,13 @@ test "widenNodes: a 40-byte layer becomes the Pascal record, and an unmapped lis
     defer s.deinit(gpa);
     const tag = try testNode2008(gpa, &s, 48, true, 76, 3, 0);
     @memcpy(tag[40..44], "TDMD");
-    // A layer with the name "Plan" at body +108, then a group in it holding one line.
+    // A layer with the name "Plan" at body +108, then an unmapped list opener (td65) holding one line.
     const ly = try testNode2008(gpa, &s, 40 + 588, true, 31, 2, 0);
     ly[19] = 0x41;
     ly[40 + 108] = 4;
     @memcpy(ly[40 + 109 ..][0..4], "Plan");
-    _ = try testNode2008(gpa, &s, 40 + 104, true, 11, 4, 0x1000);
+    std.mem.writeInt(u64, ly[40 + 204 ..][0..8], @bitCast(@as(f64, 8.0)), .little);
+    _ = try testNode2008(gpa, &s, 40 + 56, true, 65, 4, 0x1000);
     _ = try testNode2008(gpa, &s, 40 + 52, true, 2, 5, 0x2000);
     _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
     _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
@@ -2251,22 +2869,456 @@ test "widenNodes: a 40-byte layer becomes the Pascal record, and an unmapped lis
     try std.testing.expectEqual(@as(u8, 31), w[lo + 25]);
     const ln = findLayerName(w, lo, pascal_layer_record).?;
     try std.testing.expectEqualStrings("Plan", ln.bytes);
+    try std.testing.expectEqual(@as(f64, 8.0), ln.scale);
     try std.testing.expectEqual(@as(u8, 1), ln.kind_byte);
     try std.testing.expectEqual(@as(i16, 0), std.mem.readInt(i16, w[lo + layer_hidden_at ..][0..2], .little));
     // The active-layer bit: VW13 +19 lands on +31.
     try std.testing.expectEqual(@as(u8, 1), w[lo + layer_active_at] & 1);
     const g = lo + pascal_layer_record;
     try std.testing.expectEqual(@as(u8, vw2008_unread_list), w[g + 25]);
-    try std.testing.expectEqual(@as(u8, 11), ownType(w, g));
-    try std.testing.expectEqual(@as(u8, vw2008_unread), w[g + 184 + 25]);
-    try std.testing.expectEqual(@as(u8, 2), ownType(w, g + 184));
+    try std.testing.expectEqual(@as(u8, 65), ownType(w, g));
+    try std.testing.expectEqual(@as(u8, vw2008_unread), w[g + 136 + 25]);
+    try std.testing.expectEqual(@as(u8, 2), ownType(w, g + 136));
     try std.testing.expectEqual(@as(usize, 2), lay.unread);
     try std.testing.expectEqual(@as(usize, 1), lay.unread_lists);
-    // The lists still balance: the layer and the group each close, and one terminator closes the root.
+    // The lists still balance: the layer and the list each close, and one terminator closes the root.
     var tree = try parseTree(gpa, w);
     defer treeDeinit(&tree, gpa);
     const walk = try walkNodes(w);
     try std.testing.expectEqualStrings("", walk.stopped);
-    try std.testing.expectEqual(@as(usize, 1), walk.types[11]);
+    try std.testing.expectEqual(@as(usize, 1), walk.types[65]);
     try std.testing.expectEqual(@as(usize, 1), walk.types[2]);
 }
+
+test "widen2008: lines, loci, rectangles and arcs widen their 16-byte prefix and export as 2D entities" {
+    const gpa = std.testing.allocator;
+    var s: ArrayList(u8) = .empty;
+    defer s.deinit(gpa);
+    const rl = try testNode2008(gpa, &s, 40 + 4 + 4 * 7, true, 33, 0, 0);
+    std.mem.writeInt(u32, rl[40..44], 6, .little);
+    for (1..7) |r| std.mem.writeInt(u32, rl[44 + 4 * r ..][0..4], @intCast(0x1000 * r), .little);
+    const tag = try testNode2008(gpa, &s, 48, true, 76, 6, 0);
+    @memcpy(tag[40..44], "TDMD");
+    const ly = try testNode2008(gpa, &s, 40 + 588, true, 31, 1, 0);
+    ly[40 + 108] = 4;
+    @memcpy(ly[40 + 109 ..][0..4], "Plan");
+    // Line (td2, 52-byte payload): (y0, x0) = (2, 1), (y1, x1) = (4, 3).
+    const ln = try testNode2008(gpa, &s, 40 + 52, true, 2, 2, 0x1000);
+    ln[40] = 2;
+    ln[41] = 10;
+    for ([_]f64{ 2, 1, 4, 3 }, 0..) |v, i| std.mem.writeInt(u64, ln[40 + 16 + 8 * i ..][0..8], @bitCast(v), .little);
+    // Locus (td17, 32-byte payload): (y, x) = (6, 5).
+    const loc = try testNode2008(gpa, &s, 40 + 32, true, 17, 3, 0x1000);
+    loc[40] = 2;
+    loc[41] = 5;
+    for ([_]f64{ 6, 5 }, 0..) |v, i| std.mem.writeInt(u64, loc[40 + 16 + 8 * i ..][0..8], @bitCast(v), .little);
+    // Rectangle (td3, 96-byte payload): bbox (10, 0, 0, 20), corner (0, 0), dir (0, 1), lengths (20, 10).
+    const rc = try testNode2008(gpa, &s, 40 + 96, true, 3, 4, 0x1000);
+    rc[40] = 2;
+    rc[41] = 7;
+    for ([_]f64{ 10, 0, 0, 20, 0, 0, 0, 1, 20, 10 }, 0..) |v, i| std.mem.writeInt(u64, rc[40 + 16 + 8 * i ..][0..8], @bitCast(v), .little);
+    // Arc (td6, 118-byte payload): quarter circle r=10 from P1=(0, 10) to P2=(10, 0) about C=(0, 0), a_end=0, sweep=90.
+    const ar = try testNode2008(gpa, &s, 40 + 118, true, 6, 5, 0x1000);
+    ar[40] = 2;
+    ar[41] = 12;
+    for ([_]f64{ 10, 0, 0, 10 }, 0..) |v, i| std.mem.writeInt(u64, ar[40 + 16 + 8 * i ..][0..8], @bitCast(v), .little);
+    for ([_]f64{ 0, 10, 10, 0, 0, 0, 0, 90 }, 0..) |v, i| std.mem.writeInt(u64, ar[40 + 52 + 8 * i ..][0..8], @bitCast(v), .little);
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+
+    var dec: Decoded = .{};
+    defer dec.deinit(gpa);
+    var lay = NodeLayout{};
+    const w = try normaliseLayout(gpa, s.items, &lay, &dec);
+    try std.testing.expectEqual(@as(usize, 40), lay.header);
+    try std.testing.expectEqual(@as(usize, 1), lay.gap_filled);
+    try std.testing.expectEqual(@as(usize, 1), lay.unread);
+
+    const b_line = 168 + 88 + pascal_layer_record;
+    const b_loc = b_line + 140;
+    const b_rect = b_loc + 120;
+    const b_arc = b_rect + 188;
+    try std.testing.expectEqual(@as(u32, 140), std.mem.readInt(u32, w[b_line..][0..4], .little));
+    try std.testing.expectEqual(@as(u32, 120), std.mem.readInt(u32, w[b_loc..][0..4], .little));
+    try std.testing.expectEqual(@as(u32, 188), std.mem.readInt(u32, w[b_rect..][0..4], .little));
+    try std.testing.expectEqual(@as(u32, 206), std.mem.readInt(u32, w[b_arc..][0..4], .little));
+    var q: [4]main.Pt = undefined;
+    try std.testing.expect(main.boxCorners(w, b_rect, 1.0, &q));
+    const ag = main.arcGeom(w, b_arc, 206, 1.0).?;
+    try std.testing.expectApproxEqAbs(@as(f64, 10.0), ag.r, 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.0), ag.start, 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 90.0), ag.end, 1e-9);
+}
+
+test "widen2008: the name table (type 55) and class records (type 94) widen to the 80-byte layout" {
+    const gpa = std.testing.allocator;
+    var s: ArrayList(u8) = .empty;
+    defer s.deinit(gpa);
+    const tag = try testNode2008(gpa, &s, 48, true, 76, 1, 0);
+    @memcpy(tag[40..44], "TDMD");
+    // Name table (type 55): count = 2, one 68-byte zero slot + two 68-byte entries (refs 2 and 3).
+    const nt = try testNode2008(gpa, &s, 40 + 4 + 3 * 68, true, 55, 0, 0);
+    std.mem.writeInt(u32, nt[40..44], 2, .little);
+    const s1 = nt[40 + 4 + 68 ..][0..68];
+    std.mem.writeInt(u32, s1[0..4], 2, .little);
+    s1[4] = 4;
+    @memcpy(s1[5..9], "None");
+    const s2 = nt[40 + 4 + 2 * 68 ..][0..68];
+    std.mem.writeInt(u32, s2[0..4], 3, .little);
+    s2[4] = 10;
+    @memcpy(s2[5..15], "Demolition");
+    // Visible class 2 ("None"): use-at-creation 0x40, line style 2, weight 5 mils, fill pattern 1, vis 0.
+    const c2 = try testNode2008(gpa, &s, 40 + 68, true, 94, 2, 0);
+    c2[40 + 0] = 0x40;
+    c2[40 + 10] = 2;
+    c2[40 + 11] = 5;
+    std.mem.writeInt(i16, c2[40 + 12 ..][0..2], 1, .little);
+    // Class 3 ("Demolition") inside an unmapped resource-list container (td57), as in all 15 VW2008 documents.
+    _ = try testNode2008(gpa, &s, 40 + 16, true, 57, 0, 0);
+    const c3 = try testNode2008(gpa, &s, 40 + 68, true, 94, 3, 0);
+    c3[40 + 0] = 0xc0;
+    std.mem.writeInt(u16, c3[40 + 2 ..][0..2], 0x04de, .little);
+    std.mem.writeInt(u16, c3[40 + 6 ..][0..2], 0x04de, .little);
+    c3[40 + 10] = 0xfe;
+    c3[40 + 11] = 10;
+    std.mem.writeInt(i16, c3[40 + 12 ..][0..2], 1, .little);
+    std.mem.writeInt(i16, c3[40 + 66 ..][0..2], -1, .little);
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+    // A class node of any other size stays unread.
+    _ = try testNode2008(gpa, &s, 40 + 60, true, 94, 4, 0);
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+
+    var dec: Decoded = .{};
+    defer dec.deinit(gpa);
+    var lay = NodeLayout{};
+    const w = try normaliseLayout(gpa, s.items, &lay, &dec);
+    try std.testing.expectEqual(@as(usize, 40), lay.header);
+    try std.testing.expectEqual(@as(usize, 2), lay.unread);
+    try std.testing.expectEqual(@as(usize, 1), lay.unread_lists);
+
+    const off_nt = 88;
+    const sz_nt = @as(usize, std.mem.readInt(u32, w[off_nt..][0..4], .little));
+    var parsed = (try main.parseNameTable(gpa, undefined, w, off_nt, sz_nt, false, true)).?;
+    defer parsed.deinit(gpa);
+    try std.testing.expectEqual(@as(u32, 2), parsed.entries);
+    try std.testing.expectEqualStrings("None", parsed.get(2).?);
+    try std.testing.expectEqualStrings("Demolition", parsed.get(3).?);
+
+    const off_c2 = off_nt + sz_nt;
+    const off_57 = off_c2 + 188;
+    const off_c3 = off_57 + 96;
+    const off_c4 = off_c3 + 188 + 80;
+    const d2 = try main.class_visibility.decode(w[off_c2 .. off_c2 + 188]);
+    try std.testing.expectEqual(@as(u16, 2), d2.ref);
+    try std.testing.expectEqual(main.class_visibility.Visibility.visible, d2.visibility);
+    try std.testing.expectEqual(@as(i32, 2), std.mem.readInt(i32, w[off_c2 + 90 ..][0..4], .little));
+    try std.testing.expectEqual(@as(u16, 5), std.mem.readInt(u16, w[off_c2 + 94 ..][0..2], .little));
+
+    const d3 = try main.class_visibility.decode(w[off_c3 .. off_c3 + 188]);
+    try std.testing.expectEqual(@as(u16, 3), d3.ref);
+    try std.testing.expectEqual(main.class_visibility.Visibility.hidden, d3.visibility);
+    try std.testing.expectEqual(@as(u8, 0xc0), w[off_c3 + 80]);
+    try std.testing.expectEqual(@as(u16, 0x04de), std.mem.readInt(u16, w[off_c3 + 82 ..][0..2], .little));
+    try std.testing.expectEqual(@as(u16, 0x04de), std.mem.readInt(u16, w[off_c3 + 86 ..][0..2], .little));
+    try std.testing.expectEqual(@as(i32, -2), std.mem.readInt(i32, w[off_c3 + 90 ..][0..4], .little));
+    try std.testing.expectEqual(@as(u16, 10), std.mem.readInt(u16, w[off_c3 + 94 ..][0..2], .little));
+    try std.testing.expectEqual(@as(i32, 1), std.mem.readInt(i32, w[off_c3 + 96 ..][0..4], .little));
+    try std.testing.expectEqual(@as(u8, vw2008_unread), w[off_c4 + 25]);
+    try std.testing.expectEqual(@as(u8, 94), ownType(w, off_c4));
+}
+
+test "widen2008: the font table (type 74) and text records (type 10) widen to the 80-byte layout and emit MTEXT" {
+    const gpa = std.testing.allocator;
+    var s: ArrayList(u8) = .empty;
+    defer s.deinit(gpa);
+    const tag = try testNode2008(gpa, &s, 48, true, 76, 1, 0);
+    @memcpy(tag[40..44], "TDMD");
+    // Font table (type 74): 2 entries ("Times New Roman", "Arial"), 2 + 2 * 262 bytes.
+    const ft = try testNode2008(gpa, &s, 40 + 2 + 2 * 262, true, 74, 0, 0);
+    std.mem.writeInt(u16, ft[40..42], 2, .little);
+    const f0 = ft[42..][0..262];
+    std.mem.writeInt(u16, f0[2..4], 245, .little);
+    f0[4] = 15;
+    @memcpy(f0[5..20], "Times New Roman");
+    const f1 = ft[42 + 262 ..][0..262];
+    std.mem.writeInt(u16, f1[2..4], 4, .little);
+    f1[4] = 5;
+    @memcpy(f1[5..10], "Arial");
+    // Text (type 10): L=1, S=1, R=1, T=0, n=2 ("Hi"), style 0 uses font index 1 ("Arial") bold (face 1), size 10 mm.
+    const tx_body_len = 166 + 2 * 1 + 18 * 1 + 4 * 1 + 10 * 2;
+    const tx = try testNode2008(gpa, &s, 40 + tx_body_len, true, 10, 2, 0);
+    const b = tx[40..];
+    b[0] = 2;
+    b[1] = 5;
+    for ([_]f64{ 10, 0, 0, 20 }, 0..) |v, i| std.mem.writeInt(u64, b[16 + 8 * i ..][0..8], @bitCast(v), .little);
+    std.mem.writeInt(u16, b[74..76], 2, .little);
+    for ([_]f64{ 10, 0, 0, 1 }, 0..) |v, i| std.mem.writeInt(u64, b[76 + 8 * i ..][0..8], @bitCast(v), .little);
+    b[140] = 3;
+    b[141] = 2;
+    std.mem.writeInt(u16, b[160..162], 1, .little);
+    std.mem.writeInt(u16, b[162..164], 1, .little);
+    std.mem.writeInt(u16, b[164..166], 1, .little);
+    const sr = b[168..][0..18];
+    std.mem.writeInt(u16, sr[4..6], 1, .little);
+    sr[6] = 1;
+    std.mem.writeInt(u64, sr[10..18], @bitCast(@as(f64, 10.0)), .little);
+    std.mem.writeInt(u16, b[tx_body_len - 4 ..][0..2], 'H', .little);
+    std.mem.writeInt(u16, b[tx_body_len - 2 ..][0..2], 'i', .little);
+    // A malformed text record stays unread.
+    _ = try testNode2008(gpa, &s, 40 + 200, true, 10, 3, 0);
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+
+    var dec: Decoded = .{};
+    defer dec.deinit(gpa);
+    var lay = NodeLayout{};
+    const w = try normaliseLayout(gpa, s.items, &lay, &dec);
+    try std.testing.expectEqual(@as(usize, 40), lay.header);
+    try std.testing.expectEqual(@as(usize, 1), lay.gap_filled);
+    try std.testing.expectEqual(@as(usize, 2), lay.unread);
+
+    main.text_font_table = main.findFontTable(w);
+    main.text_styles_used = 0;
+    defer main.text_font_table = null;
+    try std.testing.expect(main.text_font_table != null);
+
+    const off_ft = 88;
+    const sz_ft = @as(usize, std.mem.readInt(u32, w[off_ft..][0..4], .little));
+    try std.testing.expectEqual(@as(usize, 82 + 2 * 518), sz_ft);
+    const off_tx = off_ft + sz_ft;
+    const sz_tx = @as(usize, std.mem.readInt(u32, w[off_tx..][0..4], .little));
+    try std.testing.expectEqual(@as(usize, 262 + 2 + 38 + 4 + 20), sz_tx);
+
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var points: [4]main.Pt = undefined;
+    var nn: usize = 0;
+    var bbox = [4]f64{ std.math.inf(f64), std.math.inf(f64), -std.math.inf(f64), -std.math.inf(f64) };
+    var size_bad = [_]usize{0} ** 128;
+    var curve_bad: usize = 0;
+    var gen = main.HandleGen{};
+    const e = main.Edge{ .owner = 0, .off = off_tx, .td = 10, .size = sz_tx };
+    try std.testing.expect(try main.emitNode(&out.writer, w, e, null, "0", -3, null, false, &points, &nn, &bbox, null, &size_bad, &curve_bad, &gen, 1, main.text_ascent_default, 0, 0x40, false));
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\n0\nMTEXT\n") == 0 or std.mem.startsWith(u8, out.written(), "0\nMTEXT\n"));
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\n71\n5\n72\n1\n7\nArial (bold)\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\n  1\nHi\n") != null);
+}
+
+test "widen2008: extrudes (type 24) and lattices (type 42) widen to the 80-byte layout, and a lattice-less rectangle extrude gets a synthetic lattice" {
+    const gpa = std.testing.allocator;
+    var s: ArrayList(u8) = .empty;
+    defer s.deinit(gpa);
+    const tag = try testNode2008(gpa, &s, 48, true, 76, 1, 0);
+    @memcpy(tag[40..44], "TDMD");
+    // Extrude 1: with an explicit 4x2 lattice child (40 + 216 bytes).
+    const ex1 = try testNode2008(gpa, &s, 40 + 224, true, 24, 2, 0);
+    for ([_]usize{ 0, 4, 8 }) |i| std.mem.writeInt(u64, ex1[40 + 104 + 8 * i ..][0..8], @bitCast(@as(f64, 1.0)), .little);
+    std.mem.writeInt(u64, ex1[40 + 212 ..][0..8], @bitCast(@as(f64, 50.0)), .little);
+    const rc1 = try testNode2008(gpa, &s, 40 + 96, true, 3, 3, 0);
+    for ([_]f64{ 10, 0, 0, 20, 0, 0, 0, 1, 20, 10 }, 0..) |v, i| std.mem.writeInt(u64, rc1[40 + 16 + 8 * i ..][0..8], @bitCast(v), .little);
+    const lt1 = try testNode2008(gpa, &s, 40 + 216, true, 42, 4, 0);
+    std.mem.writeInt(u16, lt1[40 + 20 ..][0..2], 4, .little);
+    std.mem.writeInt(u16, lt1[40 + 22 ..][0..2], 2, .little);
+    for ([_][2]f64{ .{ 0, 10 }, .{ 20, 10 }, .{ 20, 0 }, .{ 0, 0 } }, 0..) |xy, c| {
+        for ([_]f64{ 0, 50 }, 0..) |z, r| {
+            const p = lt1[40 + 24 + 24 * (2 * c + r) ..][0..24];
+            std.mem.writeInt(u64, p[0..8], @bitCast(xy[0]), .little);
+            std.mem.writeInt(u64, p[8..16], @bitCast(xy[1]), .little);
+            std.mem.writeInt(u64, p[16..24], @bitCast(z), .little);
+        }
+    }
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+    // Extrude 2: with a rectangle child and no lattice child (synthesized from z0=0, z1=50).
+    const ex2 = try testNode2008(gpa, &s, 40 + 224, true, 24, 5, 0);
+    for ([_]usize{ 0, 4, 8 }) |i| std.mem.writeInt(u64, ex2[40 + 104 + 8 * i ..][0..8], @bitCast(@as(f64, 1.0)), .little);
+    std.mem.writeInt(u64, ex2[40 + 212 ..][0..8], @bitCast(@as(f64, 50.0)), .little);
+    const rc2 = try testNode2008(gpa, &s, 40 + 96, true, 3, 6, 0);
+    for ([_]f64{ 10, 0, 0, 20, 0, 0, 0, 1, 20, 10 }, 0..) |v, i| std.mem.writeInt(u64, rc2[40 + 16 + 8 * i ..][0..8], @bitCast(v), .little);
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+
+    var dec: Decoded = .{};
+    defer dec.deinit(gpa);
+    var lay = NodeLayout{};
+    const w = try normaliseLayout(gpa, s.items, &lay, &dec);
+    var tree = try parseTree(gpa, w);
+    defer treeDeinit(&tree, gpa);
+
+    const off_ex1 = 88;
+    const off_ex2 = off_ex1 + 324 + 188 + 306 + 80;
+    var why: main.PrismDecline = undefined;
+    const pr1 = (try main.readPrism(gpa, w, &tree, off_ex1, 1.0, &why)).?;
+    defer gpa.free(pr1.v);
+    const pr2 = (try main.readPrism(gpa, w, &tree, off_ex2, 1.0, &why)).?;
+    defer gpa.free(pr2.v);
+    try std.testing.expectEqual(@as(usize, 4), pr1.cols);
+    try std.testing.expectEqual(@as(usize, 4), pr2.cols);
+    for (pr1.v, pr2.v) |a, b| for (0..3) |i| try std.testing.expectApproxEqAbs(a[i], b[i], 1e-9);
+}
+
+test "widen2008: groups (11), polygons (5), polylines (21), rounded rectangles (13), symbols (15/16), plug-ins (86) and records (47/48) widen to the 80-byte layout" {
+    const gpa = std.testing.allocator;
+    var s: ArrayList(u8) = .empty;
+    defer s.deinit(gpa);
+    const tag = try testNode2008(gpa, &s, 48, true, 76, 1, 0);
+    @memcpy(tag[40..44], "TDMD");
+    // Name table (type 55): 1 entry, ref 10 -> "Callout".
+    const nt = try testNode2008(gpa, &s, 40 + 4 + 2 * 68, true, 55, 0, 0);
+    std.mem.writeInt(u32, nt[40..44], 1, .little);
+    const slot = nt[40 + 4 + 68 ..][0..68];
+    std.mem.writeInt(u32, slot[0..4], 10, .little);
+    slot[4] = 7;
+    @memcpy(slot[5..12], "Callout");
+    // Record format (type 47, ref 10): 2 fields: style 4 (text, offset 0, "Tag") and style 7 (real, offset 4, "Width"), parameter flag 1.
+    const rf = try testNode2008(gpa, &s, 40 + 12 + 2 * 28, true, 47, 10, 0);
+    std.mem.writeInt(u32, rf[40..44], 2, .little);
+    std.mem.writeInt(u16, rf[48..50], 1, .little);
+    const f0 = rf[52..80];
+    std.mem.writeInt(u16, f0[0..2], 4, .little);
+    std.mem.writeInt(u16, f0[2..4], 0, .little);
+    f0[6] = 3;
+    @memcpy(f0[7..10], "Tag");
+    const f1 = rf[80..108];
+    std.mem.writeInt(u16, f1[0..2], 7, .little);
+    std.mem.writeInt(u16, f1[2..4], 4, .little);
+    f1[6] = 5;
+    @memcpy(f1[7..12], "Width");
+    // Symbol folder (54 -> 92 -> 16 -> 0 -> 0 -> 0).
+    _ = try testNode2008(gpa, &s, 40 + 56, true, 54, 0, 0);
+    _ = try testNode2008(gpa, &s, 40 + 56, true, 92, 0, 0);
+    _ = try testNode2008(gpa, &s, 40 + 242, true, 16, 15, 0);
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+    // Plug-in object (type 86): matrix identity, translation (100, 200, 0), holding a record (48), a gtap group (11 -> 76), a polygon (5), a polyline (21), a rounded rect (13) and a symbol instance (15).
+    const pi = try testNode2008(gpa, &s, 40 + 252, true, 86, 20, 0);
+    for ([_]usize{ 0, 4, 8 }) |i| std.mem.writeInt(u64, pi[40 + 140 + 8 * i ..][0..8], @bitCast(@as(f64, 1.0)), .little);
+    std.mem.writeInt(u64, pi[40 + 212 ..][0..8], @bitCast(@as(f64, 100.0)), .little);
+    std.mem.writeInt(u64, pi[40 + 220 ..][0..8], @bitCast(@as(f64, 200.0)), .little);
+    // Record (type 48): fmt_ref = 10, fixed area = 4 + 10 = 14 bytes, string "A1" (2 bytes at offset 14).
+    const rc = try testNode2008(gpa, &s, 40 + 6 + 14 + 2, true, 48, 0, 0);
+    std.mem.writeInt(u32, rc[40..44], 10, .little);
+    std.mem.writeInt(u16, rc[46..48], 2, .little);
+    std.mem.writeInt(u16, rc[48..50], 14, .little);
+    std.mem.writeInt(u64, rc[50..58], @bitCast(@as(f64, 25.0)), .little);
+    @memcpy(rc[60..62], "A1");
+    // Data group (11 -> 76 "gtap" -> 0).
+    _ = try testNode2008(gpa, &s, 40 + 104, true, 11, 0, 0);
+    const gt = try testNode2008(gpa, &s, 40 + 4, true, 76, 0, 0);
+    @memcpy(gt[40..44], "gtap");
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+    // Polygon (type 5, 3 vertices: 52 + 48 = 100 bytes).
+    const pg = try testNode2008(gpa, &s, 40 + 52 + 3 * 16, true, 5, 0, 0);
+    pg[40 + 49] = 1;
+    std.mem.writeInt(u16, pg[40 + 50 ..][0..2], 3, .little);
+    // Polyline (type 21, 2 vertices: 52 + 72 = 124 bytes).
+    const pl = try testNode2008(gpa, &s, 40 + 52 + 2 * 36, true, 21, 0, 0);
+    std.mem.writeInt(u16, pl[40 + 50 ..][0..2], 2, .little);
+    // Rounded rectangle (type 13, 112 bytes).
+    const rr = try testNode2008(gpa, &s, 40 + 112, true, 13, 0, 0);
+    for ([_]f64{ 10, 0, 0, 20, 0, 0, 0, 1, 20, 10, 2, 2 }, 0..) |v, i| std.mem.writeInt(u64, rr[40 + 16 + 8 * i ..][0..8], @bitCast(v), .little);
+    // Symbol instance (type 15, 162 bytes): def_ref = 15, identity matrix, translation (50, 60, 0).
+    const inst = try testNode2008(gpa, &s, 40 + 162, true, 15, 0, 0);
+    std.mem.writeInt(u32, inst[40 + 50 ..][0..4], 15, .little);
+    for ([_]usize{ 0, 4, 8 }) |i| std.mem.writeInt(u64, inst[40 + 58 + 8 * i ..][0..8], @bitCast(@as(f64, 1.0)), .little);
+    std.mem.writeInt(u64, inst[40 + 130 ..][0..8], @bitCast(@as(f64, 50.0)), .little);
+    std.mem.writeInt(u64, inst[40 + 138 ..][0..8], @bitCast(@as(f64, 60.0)), .little);
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+
+    var dec: Decoded = .{};
+    defer dec.deinit(gpa);
+    var lay = NodeLayout{};
+    const w = try normaliseLayout(gpa, s.items, &lay, &dec);
+    try std.testing.expectEqual(@as(usize, 1), lay.unread);
+    try std.testing.expectEqual(@as(usize, 0), lay.unread_lists);
+    var tree = try parseTree(gpa, w);
+    defer treeDeinit(&tree, gpa);
+
+    var parsed_nt = (try main.parseNameTable(gpa, undefined, w, 88, std.mem.readInt(u32, w[88..92], .little), false, true)).?;
+    defer parsed_nt.deinit(gpa);
+    var fmts = try main.parseRecordFormats(gpa, w, &parsed_nt);
+    defer fmts.arena.deinit();
+    const fmt = fmts.get(10).?;
+    try std.testing.expectEqualStrings("Callout", fmt.name);
+    try std.testing.expect(fmt.parameters);
+    try std.testing.expectEqual(@as(usize, 2), fmt.fields.len);
+    try std.testing.expectEqual(@as(u16, 0), fmt.fields[0].offset);
+    try std.testing.expectEqual(@as(u16, 8), fmt.fields[1].offset);
+
+    // Find the widened plug-in, record, rounded rect and instance in the tree.
+    var pi_idx: u32 = 0;
+    var rr_off: usize = 0;
+    var inst_off: usize = 0;
+    for (tree.td, tree.off, 0..) |t, o, idx| {
+        if (t == 86) pi_idx = @intCast(idx);
+        if (t == 13) rr_off = o;
+        if (t == 15) inst_off = o;
+    }
+    var b = main.BlockDef{ .addr = 1 };
+    @memcpy(b.name_buf[0..10], "VW_BLOCK_1");
+    b.name_len = 10;
+    main.typeNameBlock(&.{}, &.{}, w, &tree, &fmts, pi_idx, &b);
+    try std.testing.expectEqualStrings("Callout", b.name());
+    switch (main.unsup_nodes.decodeAt(w, rr_off, .{})) {
+        .rounded_rect => |r| try std.testing.expectApproxEqAbs(@as(f64, 20.0), r.x1, 1e-9),
+        else => return error.TestUnexpectedResult,
+    }
+    var inv: usize = 0;
+    const pl_inst = main.instancePlacement(w, inst_off, 1.0, &inv);
+    try std.testing.expectEqual(@as(usize, 0), inv);
+    try std.testing.expectApproxEqAbs(@as(f64, 50.0), pl_inst.t[0], 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 60.0), pl_inst.t[1], 1e-9);
+}
+
+test "widen2008: an end-marker record (type 125) widens to 100 bytes and draws the line's arrow" {
+    const gpa = std.testing.allocator;
+    var s: ArrayList(u8) = .empty;
+    defer s.deinit(gpa);
+    const tag = try testNode2008(gpa, &s, 48, true, 76, 1, 0);
+    @memcpy(tag[40..44], "TDMD");
+    const ly = try testNode2008(gpa, &s, 40 + 588, true, 31, 2, 0);
+    ly[40 + 108] = 4;
+    @memcpy(ly[40 + 109 ..][0..4], "Plan");
+    // Line (type 2): from (0, 0) to (100, 0).
+    const ln = try testNode2008(gpa, &s, 40 + 52, true, 2, 3, 0);
+    ln[40] = 2;
+    ln[41] = 5;
+    std.mem.writeInt(u64, ln[40 + 16 + 24 ..][0..8], @bitCast(@as(f64, 100.0)), .little);
+    // End-marker record (type 125, 20-byte payload): end group at +10 has style 0, length 0x0f08, angle 15, show 1, width 0x0202.
+    const mk = try testNode2008(gpa, &s, 40 + 20, true, 125, 0, 0);
+    mk[40 + 10 + 0] = 0;
+    std.mem.writeInt(u16, mk[40 + 10 + 2 ..][0..2], 0x0f08, .little);
+    mk[40 + 10 + 4] = 15;
+    mk[40 + 10 + 7] = 1;
+    std.mem.writeInt(u16, mk[40 + 10 + 8 ..][0..2], 0x0202, .little);
+    // A malformed td125 stays unread.
+    _ = try testNode2008(gpa, &s, 40 + 12, true, 125, 0, 0);
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+
+    var dec: Decoded = .{};
+    defer dec.deinit(gpa);
+    var lay = NodeLayout{};
+    const w = try normaliseLayout(gpa, s.items, &lay, &dec);
+    try std.testing.expectEqual(@as(usize, 2), lay.unread);
+    var tree = try parseTree(gpa, w);
+    defer treeDeinit(&tree, gpa);
+
+    const ln_off = 88 + pascal_layer_record;
+    const ms = main.endMarkers(w, &tree, ln_off).?;
+    try std.testing.expect(ms[0] == null);
+    try std.testing.expect(ms[1] != null);
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var gen = main.HandleGen{};
+    var nn: usize = 0;
+    const n = try main.writeEndMarkers(&out.writer, w, .{ .owner = 0, .off = ln_off, .td = 2, .size = 140 }, ms, "0", 5, null, false, 1.0, 1.0, .{ .v = 0 }, &gen, &nn, 0x40);
+    try std.testing.expectEqual(@as(usize, 2), n);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "0\nPOLYLINE\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "0\nHATCH\n") != null);
+}
+
+
+
+
+

@@ -10,7 +10,8 @@ that output measures LibreDWG's writer, not our exporter - and it fails in the
 direction that looks like our bug: the missing reference geometry reads as our
 surplus.
 
-`dwgread -O JSON` reads the DWG itself, so this module is the honest baseline.
+`dwgread -O JSON` reads the DWG itself, so this module is the baseline with no
+conversion in between.
 It exposes the same shapes as `compare.py`'s DXF readers, so either can be a
 reference and neither has to know which it got.
 

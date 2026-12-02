@@ -3118,6 +3118,11 @@ fn testPluginText(build: *const fn (*TestStream) anyerror!void) ![]u8 {
 /// outline `test_plate` and the fill patterns `fills`, on a layer of scale 100. Ref 908 is
 /// `test_ref908`. Sets `lines` to the hatch pattern line count.
 pub fn testPatternPlugin(fills: []const i32, lines: *usize) ![]u8 {
+    return testPatternPluginStyled(fills, null, lines);
+}
+
+/// `testPatternPlugin` with each child's line style (`i32` at +0x50) from `styles`.
+pub fn testPatternPluginStyled(fills: []const i32, styles: ?[]const i32, lines: *usize) ![]u8 {
     const a = std.testing.allocator;
     var s = TestStream{};
     defer s.deinit();
@@ -3125,9 +3130,10 @@ pub fn testPatternPlugin(fills: []const i32, lines: *usize) ![]u8 {
     _ = try std.fmt.hexToBytes(s.buf.items[def..][0 .. test_ref908.len / 2], test_ref908);
     const layer = try s.node(128, 31);
     const plug = try s.node(min_node_size, parametric_node);
-    for (fills) |f| {
+    for (fills, 0..) |f, i| {
         const off = try testFilledPolygon(&s, 5, test_plate, 340, 0, 0x40);
         std.mem.writeInt(i32, s.buf.items[off + 0x64 ..][0..4], f, .little);
+        if (styles) |st| std.mem.writeInt(i32, s.buf.items[off + 0x50 ..][0..4], st[i], .little);
     }
     try s.end();
     var tree = try parseTree(a, s.buf.items);
@@ -4097,8 +4103,8 @@ pub const TestBody = struct {
         bcurve: BCurve,
     };
     /// A B_CURVE of `pts`, with weights `w` when rational, on distinct knots with
-    /// multiplicities.
-    pub const BCurve = struct { pts: []const [3]f64, w: ?[]const f64 = null, knots: []const f64, mult: []const u16, closed: bool = false };
+    /// multiplicities. When `trim` is set, the edge curve is a TRIMMED_CURVE with those parameters.
+    pub const BCurve = struct { pts: []const [3]f64, w: ?[]const f64 = null, knots: []const f64, mult: []const u16, closed: bool = false, trim: ?[2]f64 = null };
     /// `pts` run in the edge direction from vertex `a` to vertex `b`. A ring has no vertex
     /// and repeats its first point at the end.
     pub const BodyEdge = struct { curve: Curve, a: ?usize = null, b: ?usize = null, pts: []const [3]f64 };
@@ -4124,6 +4130,9 @@ pub const TestBody = struct {
         bnet: struct { n: [2]u32, pts: []const [3]f64, w: ?[]const f64 = null, knots: [2][]const f64, mult: [2][]const u16, closed: [2]bool = .{ false, false } },
         /// A SWEPT_SURF of `section` along the unit `d`, with no scale.
         swept: struct { section: BCurve, d: [3]f64 },
+        /// A SPUN_SURF of the ELLIPSE about centre `c` (normal `n`, major axis `x`, radii `r`
+        /// and `minor`) spun about `axis` through `base`.
+        spun: struct { base: [3]f64, axis: [3]f64, c: [3]f64, n: [3]f64, x: [3]f64, r: f64, minor: f64 },
     };
     /// Each of `poles` is a loop of one fin with no edge at that vertex.
     pub const Face = struct { s: Surface, sense: u8 = '+', loops: []const []const Use, poles: []const usize = &.{} };
@@ -4334,8 +4343,14 @@ fn testCurvedXt(buf: *std.ArrayList(u8), body: TestBody) !void {
             .circle => |c| try testXtNode(buf, &seen, 31, curve0 + id, &(head ++ [_]TestXtVal{ .{ .v = xt.pt(body, c.c) }, .{ .v = c.n }, .{ .v = c.x }, .{ .f = c.r / 1e4 } })),
             .ellipse => |c| try testXtNode(buf, &seen, 32, curve0 + id, &(head ++ [_]TestXtVal{ .{ .v = xt.pt(body, c.c) }, .{ .v = c.n }, .{ .v = c.x }, .{ .f = c.r / 1e4 }, .{ .f = c.minor / 1e4 } })),
             .bcurve => |c| {
-                try xt.bcurve(buf, &seen, body, curve0 + id, extra, c);
-                extra += 4;
+                if (c.trim) |tr| {
+                    try testXtNode(buf, &seen, 133, curve0 + id, &(head ++ [_]TestXtVal{ .{ .p = extra }, .{ .v = .{ 0, 0, 0 } }, .{ .v = .{ 0, 0, 0 } }, .{ .f = tr[0] }, .{ .f = tr[1] } }));
+                    try xt.bcurve(buf, &seen, body, extra, extra + 1, c);
+                    extra += 5;
+                } else {
+                    try xt.bcurve(buf, &seen, body, curve0 + id, extra, c);
+                    extra += 4;
+                }
             },
         }
     }
@@ -4375,6 +4390,12 @@ fn testCurvedXt(buf: *std.ArrayList(u8), body: TestBody) !void {
                 try testXtVar(buf, &seen, 45, ns + 1, &net);
                 try testXtVar(buf, &seen, 127, ns + 2, &.{ .{ .n = 2 }, .{ .n = 2 } });
                 try testXtVar(buf, &seen, 128, ns + 3, &.{ .{ .f = 0 }, .{ .f = 1 } });
+            },
+            .spun => |s| {
+                try testXtNode(buf, &seen, 68, id, &(head ++ [_]TestXtVal{ .{ .p = extra }, .{ .v = xt.pt(body, s.base) }, .{ .v = s.axis }, .{ .v = .{ 0, 0, 0 } }, .{ .v = .{ 0, 0, 0 } }, .{ .f = 0 }, .{ .f = 0 }, .{ .v = .{ 0, 0, 0 } }, .{ .f = 0 } }));
+                const ch = [_]TestXtVal{ .d, .{ .p = 0 }, .{ .p = 0 }, .{ .p = 0 }, .{ .p = 0 }, .{ .p = 0 }, .{ .c = '+' } };
+                try testXtNode(buf, &seen, 32, extra, &(ch ++ [_]TestXtVal{ .{ .v = xt.pt(body, s.c) }, .{ .v = s.n }, .{ .v = s.x }, .{ .f = s.r / 1e4 }, .{ .f = s.minor / 1e4 } }));
+                extra += 1;
             },
             .swept => |s| {
                 try testXtNode(buf, &seen, 67, id, &(head ++ [_]TestXtVal{ .{ .p = extra }, .{ .v = s.d }, .{ .f = -31415800000000 } }));
@@ -7826,6 +7847,38 @@ test "complete export: the spline writer writes a planar body whose fins pair ac
     }
 }
 
+test "complete export: splineCsg writes a spline solid without meshing its B-surface faces, and the extents are the wire's" {
+    // testSabBox with its top on a plane, its +x side on a quadratic B_SURFACE that bulges to
+    // x = 11 between its straight edges at x = 10, and its -x side on a bilinear B_SURFACE.
+    var box = testSabBox(10);
+    var fs = box.f[0..6].*;
+    fs[0].s = .{ .plane = .{ .p = .{ 0, 0, 10 }, .n = .{ 0, 0, 1 }, .x = .{ 1, 0, 0 } } };
+    var net: [9][3]f64 = undefined;
+    for (&net, 0..) |*q, k| q.* = .{ if (k == 4) 14 else 10, @as(f64, @floatFromInt(k / 3)) * 10 - 10, @as(f64, @floatFromInt(k % 3)) * 10 - 10 };
+    fs[3].s = .{ .bnet = .{ .n = .{ 3, 3 }, .pts = &net, .knots = .{ &.{ 0, 1 }, &.{ 0, 1 } }, .mult = .{ &.{ 3, 3 }, &.{ 3, 3 } } } };
+    const side = fs[5].s.plane;
+    fs[5].s = .{ .bplane = .{ .p = side.p, .n = side.n, .x = side.x, .half = 10 } };
+    box.f = &fs;
+    var c = TestCensus.init();
+    defer c.deinit();
+    _ = try c.layer(1, 1);
+    const owner = try testCurvedStream(&c.s, box, &.{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 }, &([_]bool{false} ** 12), &.{});
+    try c.s.end();
+    try c.finish(16, &.{});
+    const t = try TestComplete.runWith(&c, &.{}, mesh_document_entries, .archive, true);
+    defer t.deinit();
+    try std.testing.expectEqualStrings("spline_solid", t.row(owner).?.representation.?);
+    // Both faces mesh, but the written solid takes no point of the budget.
+    var all: usize = main.bsurf_document_points;
+    var r = (try main.readBSurfaces(std.testing.allocator, c.s.buf.items, &c.tree, owner, c.k, &all, false)).?;
+    defer r.deinit(std.testing.allocator);
+    try std.testing.expect(all < main.bsurf_document_points);
+    try std.testing.expectEqual(main.bsurf_document_points, t.cx.surface_left);
+    var bb = t.cx.bbox;
+    try headerExtents(std.testing.allocator, t.cx.blocks.items, t.ext.prims.items, t.cx.placements.items, t.cx.place_off.items, &bb, t.cx.ins_bbox, null);
+    try std.testing.expectEqual([4]f64{ -10, -10, 10, 10 }, bb);
+}
+
 /// `testCylinder` with both caps on bilinear B_SURFACE squares of side 4 r. The band stays a
 /// cylinder, so `readCsg` declines the body as `curved_face`.
 fn testBSurfCylinder(r: f64, h: f64, n: usize) !TestCurved {
@@ -8039,6 +8092,35 @@ pub fn testRbox(c: *TestCensus, dy: f64, dx: f64) !usize {
         .{ 156, 0 },  .{ 164, 1 },   .{ 172, 100 }, .{ 180, 40 }, .{ 188, dy },  .{ 196, dx },
     }) |f| c.s.put(rb + f[0], f[1]);
     return rb;
+}
+
+test "complete export: a rounded rectangle with a dash style writes its SPLINE with the line type, on a layer and in a block" {
+    const gpa = std.testing.allocator;
+    var c = TestCensus.init();
+    defer c.deinit();
+    _ = try c.layer(1, 1);
+    _ = try testCompleteInst(&c, 10, test_identity, .{ 0, 0, 0 });
+    const model = try testRbox(&c, 10, 30);
+    try c.s.end();
+    _ = try c.container(16, 10);
+    const inner = try testRbox(&c, 10, 30);
+    try c.s.end();
+    try c.finish(16, &.{});
+    for ([_]usize{ model, inner }) |o| std.mem.writeInt(i32, c.s.buf.items[o + 0x50 ..][0..4], -9, .little);
+    var classes = std.AutoHashMap(u16, usize).init(gpa);
+    defer classes.deinit();
+    var lt = main.LineTypes{ .by_ref = std.AutoHashMap(u16, main.LineType).init(gpa), .classes = &classes, .class_layers = false, .ltscale = 1 };
+    defer lt.by_ref.deinit();
+    try lt.by_ref.put(9, main.LineType.named("Rosetta-Dash", 5.588, 0));
+    main.line_types = &lt;
+    defer main.line_types = null;
+    const t = try TestComplete.run(&c);
+    defer t.deinit();
+    // The model-space SPLINE (plan2d) and the block's SPLINE (emitRoundedRect) both name it.
+    try std.testing.expectEqual(@as(usize, 1), TestComplete.count(t.ent.written(), "0\nSPLINE\n"));
+    try std.testing.expectEqual(@as(usize, 1), TestComplete.count(t.ent.written(), "\n6\nRosetta-Dash\n"));
+    try std.testing.expectEqual(@as(usize, 1), TestComplete.count(t.blks.written(), "\n6\nRosetta-Dash\n"));
+    try std.testing.expect(main.cur_ltype == null);
 }
 
 test "next wiring: a td9 POINT in a block lands on p M + k t through the INSERT, and a td13 writes the native-knot SPLINE" {
@@ -8665,6 +8747,57 @@ test "readXtSab: the B_SURFACE face alone is a sheet with one coedge per edge in
     try std.testing.expectEqualStrings("open_edge", (try testXtSab(a, sheet)).declined);
 }
 
+test "readXtSab: a sheet of open B_SURFACE faces with a misplaced XT vertex builds each face's rectangle loop and welds their shared side" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const U = TestBody.Use;
+    // Two 2x2 bilinear B_SURFACE faces sharing the v=1 / v=0 side from (0, 5, 2) to (10, 5, 2),
+    // with one misplaced XT vertex (5, 5, 1) and two B_CURVE edges along the v=1 sides, as in spatial.sweep.pitch.
+    const net0 = [4][3]f64{ .{ 0, 0, 0 }, .{ 0, 5, 2 }, .{ 10, 0, 0 }, .{ 10, 5, 2 } };
+    const net1 = [4][3]f64{ .{ 0, 5, 2 }, .{ 0, 10, 4 }, .{ 10, 5, 2 }, .{ 10, 10, 4 } };
+    const mid = [2][3]f64{ .{ 0, 5, 2 }, .{ 10, 5, 2 } };
+    const top = [2][3]f64{ .{ 0, 10, 4 }, .{ 10, 10, 4 } };
+    const k2 = [_]f64{ 0, 1 };
+    const m2 = [_]u16{ 2, 2 };
+    const v = [1][3]f64{.{ 5, 5, 1 }};
+    const es = [2]TestBody.BodyEdge{
+        .{ .curve = .{ .bcurve = .{ .pts = &mid, .knots = &k2, .mult = &m2, .trim = .{ 1, 0 } } }, .a = 0, .b = 0, .pts = &mid },
+        .{ .curve = .{ .bcurve = .{ .pts = &top, .knots = &k2, .mult = &m2, .trim = .{ 0, 1 } } }, .a = 0, .b = 0, .pts = &top },
+    };
+    const l0 = [_]U{.{ .e = 0, .fwd = true }};
+    const l1 = [_]U{ .{ .e = 0, .fwd = false }, .{ .e = 1, .fwd = true } };
+    const fs = [2]TestBody.Face{
+        .{ .s = .{ .bnet = .{ .n = .{ 2, 2 }, .pts = &net0, .knots = .{ &k2, &k2 }, .mult = .{ &m2, &m2 } } }, .loops = &.{&l0} },
+        .{ .s = .{ .bnet = .{ .n = .{ 2, 2 }, .pts = &net1, .knots = .{ &k2, &k2 }, .mult = .{ &m2, &m2 } } }, .loops = &.{&l1} },
+    };
+    const got = try testXtSab(a, .{ .v = &v, .e = &es, .f = &fs, .region = 'V' });
+    const b = got.body;
+    try std.testing.expectEqual(@as(usize, 2), b.faces.len);
+    try std.testing.expectEqual(@as(usize, 7), b.edges.len);
+    try std.testing.expectEqual(@as(usize, 6), b.points.len);
+    try std.testing.expectEqual(@as(usize, 8), b.coedges.len);
+    var partnered: usize = 0;
+    for (b.coedges, 0..) |c, ci| if (c.partner) |p| {
+        partnered += 1;
+        try std.testing.expectEqual(ci, b.coedges[p].partner.?);
+        try std.testing.expectEqual(c.edge, b.coedges[p].edge);
+        try std.testing.expect(c.reversed != b.coedges[p].reversed);
+    };
+    try std.testing.expectEqual(@as(usize, 2), partnered);
+    var sab: std.ArrayList(u8) = .empty;
+    defer sab.deinit(std.testing.allocator);
+    try writeSabBody(std.testing.allocator, &sab, b, .{ 5, 5, 2 });
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, sab.items, "exact_spl_sur"));
+    // In a solid region, or when a TRIMMED_CURVE spans only part of its basis, the misplaced vertex still declines as edge_ends.
+    try std.testing.expectEqualStrings("edge_ends", (try testXtSab(a, .{ .v = &v, .e = &es, .f = &fs, .region = 'S' })).declined);
+    const half_es = [2]TestBody.BodyEdge{
+        .{ .curve = .{ .bcurve = .{ .pts = &mid, .knots = &k2, .mult = &m2, .trim = .{ 0, 0.5 } } }, .a = 0, .b = 0, .pts = &mid },
+        es[1],
+    };
+    try std.testing.expectEqualStrings("edge_ends", (try testXtSab(a, .{ .v = &v, .e = &half_es, .f = &fs, .region = 'V' })).declined);
+}
+
 /// Checks the partners and the vertex chain of `b`, and that the pcurves of face `fi` join
 /// around its one loop. Returns the (u, v) area that loop encloses, positive counterclockwise.
 pub fn testRingLoop(b: SabBody, fi: usize) !f64 {
@@ -9206,6 +9339,53 @@ test "readXtSab: a SPHERE face with no loop is the whole sphere with a seam from
         const w = kv[0] + (kv[kv.len - 1] - kv[0]) * @as(f64, @floatFromInt(j)) / 16;
         try std.testing.expectApproxEqAbs(r, len3(sub3(testSabSurfaceAt(sf, u, w), testPlace(m, o, .{ 0, 0, 0 }))), 1e-9);
     };
+}
+
+test "readXtSab: a SPUN_SURF of a circle touching its axis, with no loop, is the whole horn torus with a seam from the axis point back to it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // rosetta solid.sweep.circle: an ELLIPSE of equal radii, turned about an axis in its plane
+    // as far from its centre as its radius. Vectorworks writes it as 1664 3DFACE.
+    const m = testRot(0, 0.7);
+    const o = [3]f64{ 3, -2, 5 };
+    const b = 4.25;
+    const ax = testPlace(m, .{ 0, 0, 0 }, .{ 0, -1, 0 });
+    const f = try a.dupe(TestBody.Face, &.{
+        .{ .s = .{ .spun = .{ .base = testPlace(m, o, .{ 0, 0, 0 }), .axis = ax, .c = testPlace(m, o, .{ 0, 0, b }), .n = testPlace(m, .{ 0, 0, 0 }, .{ -1, 0, 0 }), .x = testPlace(m, .{ 0, 0, 0 }, .{ 0, 1, 0 }), .r = b, .minor = b } }, .loops = &.{} },
+    });
+    const got = try testXtSab(a, .{ .v = &.{}, .e = &.{}, .f = f });
+    if (got == .declined) std.debug.print("declined {s}\n", .{got.declined});
+    const bd = got.body;
+    try std.testing.expectEqual(@as(usize, 1), bd.faces.len);
+    try std.testing.expectEqual(@as(usize, 1), bd.edges.len);
+    // The seam runs from the axis point around the profile and back to the same point.
+    try std.testing.expectEqual(@as(usize, 1), bd.points.len);
+    try std.testing.expect(dist3(bd.points[0], o) < 1e-9);
+    const sf = bd.faces[0].surface.spline.sf;
+    try std.testing.expectEqual([2]bool{ true, false }, sf.closed);
+    const ku = sf.knots[0];
+    const kv = sf.knots[1];
+    for (0..17) |i| for (0..17) |j| {
+        const u = ku[0] + (ku[ku.len - 1] - ku[0]) * @as(f64, @floatFromInt(i)) / 16;
+        const w = kv[0] + (kv[kv.len - 1] - kv[0]) * @as(f64, @floatFromInt(j)) / 16;
+        // A point of the torus: its distance from the axis and its height along it lie on the
+        // profile circle of radius b about (b, 0).
+        const d = sub3(testSabSurfaceAt(sf, u, w), o);
+        const h = dot3(d, ax);
+        const rho = len3(sub3(d, scale3(ax, h)));
+        try std.testing.expectApproxEqAbs(b, @sqrt((rho - b) * (rho - b) + h * h), 1e-9);
+    };
+}
+
+test "readXtSab: a SPUN_SURF of an ellipse of unequal radii declines other_face" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const f = try a.dupe(TestBody.Face, &.{
+        .{ .s = .{ .spun = .{ .base = .{ 0, 0, 0 }, .axis = .{ 0, -1, 0 }, .c = .{ 0, 0, 4.25 }, .n = .{ -1, 0, 0 }, .x = .{ 0, 1, 0 }, .r = 4.25, .minor = 3 } }, .loops = &.{} },
+    });
+    try std.testing.expectEqualStrings("other_face", (try testXtSab(a, .{ .v = &.{}, .e = &.{}, .f = f })).declined);
 }
 
 test "sabMove: turns and moves the points, planes and spline nets of a body" {

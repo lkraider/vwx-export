@@ -178,6 +178,9 @@ pub const DxfLayer = struct {
     frozen: bool = false,
     /// The layer view matrix, `LayerName.view`.
     view: ?[12]f64 = null,
+    /// The line type of a class layer whose class has a dash style, with `--classes-as-layers`
+    /// (`classLineType`). Null writes Continuous.
+    ltype: ?[]const u8 = null,
     /// The colour of a class layer with `--classes-as-layers`: its class's pen, as Vectorworks
     /// writes it (`classPen`). Null writes 7.
     colour: ?Pen = null,
@@ -496,8 +499,8 @@ pub fn childrenOf(edges: []const Edge, addr: u64) []const Edge {
 /// the ones something else refers to get a number - and slot zero of the reference
 /// list holds a real address belonging to another record. Resolving ref zero would
 /// therefore hand a walk a live address that is not its own, which is how a symbol
-/// definition's subtree blew up into tens of thousands of unrelated entities. Null
-/// is the honest answer: a node with no ref has no children.
+/// definition's subtree blew up into tens of thousands of unrelated entities. So ref
+/// zero gives null: a node with no ref has no children.
 pub fn addrOf(stream: []const u8, rl: usize, entries: usize, off: usize) ?u64 {
     if (off + 0x1c > stream.len) return null;
     const ref = @as(usize, std.mem.readInt(u16, stream[off + 0x1a ..][0..2], .little));
@@ -763,6 +766,128 @@ test "textAnchor: the alignment bytes give the attachment and the offset, and an
         const a = textAnchor(&node, 0, 0.9);
         try std.testing.expectEqual(attach, if (a) |x| x.attach else null);
         if (a) |x| try std.testing.expectApproxEqAbs(dy, x.dy, 1e-12);
+    }
+}
+
+test "decodeDashStyle: a type 96 node's segment ends in inches give Vectorworks' elements in mm" {
+    // resource.linetype.dashed's ref 9: 4 segments, the pattern 0.22 in, ends 0.1, 0.15, 0.17, 0.22.
+    var n = [_]u8{0} ** (98 + 8 * 5);
+    n[97] = 4;
+    for ([_]f64{ 0.22, 0.1, 0.15, 0.17, 0.22 }, 0..) |v, i| std.mem.writeInt(u64, n[98 + 8 * i ..][0..8], @bitCast(v), .little);
+    const t = decodeDashStyle(&n, 0, n.len, "Rosetta-Dash").?;
+    try std.testing.expectEqualStrings("Rosetta-Dash", t.name());
+    try std.testing.expectEqual(@as(usize, 4), t.n);
+    // A name with a character a DXF table name cannot hold takes '_' for it, as a layer name does.
+    try std.testing.expectEqualStrings("Dash_1_2", decodeDashStyle(&n, 0, n.len, "Dash/1:2").?.name());
+    try std.testing.expectApproxEqAbs(@as(f64, 5.588), t.total, 1e-9);
+    for ([_]f64{ 2.54, -1.27, 0.508, -1.27 }, t.el[0..4]) |want, got| try std.testing.expectApproxEqAbs(want, got, 1e-9);
+    // A count of 0, ends that go back, or a last end short of the pattern decode to nothing.
+    n[97] = 0;
+    try std.testing.expect(decodeDashStyle(&n, 0, n.len, "x") == null);
+    n[97] = 4;
+    std.mem.writeInt(u64, n[98 + 8 * 2 ..][0..8], @bitCast(@as(f64, 0.05)), .little);
+    try std.testing.expect(decodeDashStyle(&n, 0, n.len, "x") == null);
+    std.mem.writeInt(u64, n[98 + 8 * 2 ..][0..8], @bitCast(@as(f64, 0.15)), .little);
+    std.mem.writeInt(u64, n[98 + 8 * 4 ..][0..8], @bitCast(@as(f64, 0.2)), .little);
+    try std.testing.expect(decodeDashStyle(&n, 0, n.len, "x") == null);
+}
+
+test "lineTypeOf: an own dash style names its line type; a class one is ByLayer on a class layer, and named otherwise" {
+    const gpa = std.testing.allocator;
+    // A node at 0 of class 5, and the class record at 0x60 with line style -9 at +90.
+    var s = [_]u8{0} ** 0xc0;
+    std.mem.writeInt(u16, s[0x20..0x22], 5, .little);
+    std.mem.writeInt(i32, s[0x60 + 90 ..][0..4], -9, .little);
+    var classes = std.AutoHashMap(u16, usize).init(gpa);
+    defer classes.deinit();
+    try classes.put(5, 0x60);
+    var lt = LineTypes{ .by_ref = std.AutoHashMap(u16, LineType).init(gpa), .classes = &classes, .class_layers = false, .ltscale = 50 };
+    defer lt.by_ref.deinit();
+    try lt.by_ref.put(9, LineType.named("Rosetta-Dash", 5.588, 0));
+    main.line_types = &lt;
+    defer main.line_types = null;
+    const e = Edge{ .owner = 0, .off = 0, .td = 3, .size = 0x60 };
+    // Own style 2 (solid): no line type. Own style -9: the dash.
+    std.mem.writeInt(i32, s[0x50..0x54], 2, .little);
+    try std.testing.expect(lineTypeOf(&s, e) == null);
+    std.mem.writeInt(i32, s[0x50..0x54], -9, .little);
+    try std.testing.expectEqualStrings("Rosetta-Dash", lineTypeOf(&s, e).?);
+    // The style from the class (flag 0x20): named, or ByLayer when the class is the layer.
+    std.mem.writeInt(i32, s[0x50..0x54], 2, .little);
+    std.mem.writeInt(u16, s[0x24..0x26], flag_line_style_class, .little);
+    try std.testing.expectEqualStrings("Rosetta-Dash", lineTypeOf(&s, e).?);
+    lt.class_layers = true;
+    try std.testing.expectEqualStrings("ByLayer", lineTypeOf(&s, e).?);
+    try std.testing.expectEqualStrings("Rosetta-Dash", classLineType(&s, 0x60).?);
+    try std.testing.expect(lt.by_ref.get(9).?.used);
+    // A ref with no decoded style: nothing.
+    std.mem.writeInt(i32, s[0x60 + 90 ..][0..4], -10, .little);
+    try std.testing.expect(classLineType(&s, 0x60) == null);
+}
+
+test "emitNode: a closed polyline with arc vertices and hidden segments is cut into its drawn runs, as plugin.combined.11's HVAC Splitter" {
+    const gpa = std.testing.allocator;
+    // x, y, flag byte 16, vertex type, radius: 2 arcs and 3 hidden segments (after 0, 4 and 8).
+    const vs = [_]struct { f64, f64, u8, u8, f64 }{
+        .{ 228.6, 0, 0, vt_corner, 0 },      .{ -228.6, 0, 0x80, vt_corner, 0 },       .{ -228.6, 152.4, 0x80, vt_corner, 0 },
+        .{ -228.6, 304.8, 0x80, vt_arc, 152.4 }, .{ -381, 304.8, 0, vt_corner, 0 },    .{ -381, 609.6, 0x80, vt_corner, 0 },
+        .{ -135.63, 609.6, 0x80, vt_arc, 457.2 }, .{ 0, 405.13, 0x80, vt_corner, 0 },   .{ -76.2, 762, 0, vt_corner, 0 },
+        .{ 228.6, 762, 0x80, vt_corner, 0 }, .{ 228.6, 0, 0x80, vt_corner, 0 },
+    };
+    var s = [_]u8{0} ** (144 + 36 * vs.len);
+    std.mem.writeInt(u16, s[142..144], vs.len, .little);
+    std.mem.writeInt(i32, s[0x50..0x54], 2, .little);
+    for (vs, 0..) |v, i| {
+        const base = 144 + 36 * i;
+        std.mem.writeInt(u64, s[base..][0..8], @bitCast(v[1]), .little);
+        std.mem.writeInt(u64, s[base + 8 ..][0..8], @bitCast(v[0]), .little);
+        s[base + 16] = v[2];
+        s[base + 17] = v[3];
+        std.mem.writeInt(u64, s[base + 20 ..][0..8], @bitCast(v[4]), .little);
+    }
+    const e = Edge{ .owner = 0, .off = 0, .td = 21, .size = s.len };
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var points: [64]Pt = undefined;
+    var nn: usize = 0;
+    var bbox = [4]f64{ std.math.inf(f64), std.math.inf(f64), -std.math.inf(f64), -std.math.inf(f64) };
+    var size_bad = [_]usize{0} ** 128;
+    var curve_bad: usize = 0;
+    var gen = HandleGen{};
+    try std.testing.expect(try emitNode(&out.writer, &s, e, null, "0", -3, null, true, &points, &nn, &bbox, null, &size_bad, &curve_bad, &gen, 1, text_ascent_default, 0, 0x40, false));
+    const t = out.written();
+    // v1..v4 and v5..v8 with a bulge each, and v9..v10 as a LINE; nothing closes back to v0.
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, t, "0\nLWPOLYLINE\n"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, t, "0\nLINE\n"));
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, t, "\n42\n"));
+}
+
+test "emitNode: a line with a dash style writes its line type, and the line after it its own default" {
+    const gpa = std.testing.allocator;
+    var s = [_]u8{0} ** 140;
+    std.mem.writeInt(i32, s[0x50..0x54], -9, .little);
+    std.mem.writeInt(u64, s[128..136], @bitCast(@as(f64, 10)), .little);
+    var classes = std.AutoHashMap(u16, usize).init(gpa);
+    defer classes.deinit();
+    var lt = LineTypes{ .by_ref = std.AutoHashMap(u16, LineType).init(gpa), .classes = &classes, .class_layers = false, .ltscale = 1 };
+    defer lt.by_ref.deinit();
+    try lt.by_ref.put(9, LineType.named("Rosetta-Dash", 5.588, 0));
+    main.line_types = &lt;
+    defer main.line_types = null;
+    const e = Edge{ .owner = 0, .off = 0, .td = 2, .size = s.len };
+    for ([_]struct { i32, []const u8 }{ .{ -9, "\n6\nRosetta-Dash\n" }, .{ 2, "\n6\nByLayer\n" } }) |c| {
+        std.mem.writeInt(i32, s[0x50..0x54], c[0], .little);
+        var out: std.Io.Writer.Allocating = .init(gpa);
+        defer out.deinit();
+        var points: [4]Pt = undefined;
+        var nn: usize = 0;
+        var bbox = [4]f64{ std.math.inf(f64), std.math.inf(f64), -std.math.inf(f64), -std.math.inf(f64) };
+        var size_bad = [_]usize{0} ** 128;
+        var curve_bad: usize = 0;
+        var gen = HandleGen{};
+        try std.testing.expect(try emitNode(&out.writer, &s, e, null, "0", -3, null, false, &points, &nn, &bbox, null, &size_bad, &curve_bad, &gen, 1, text_ascent_default, 0, 0x40, false));
+        try std.testing.expect(std.mem.indexOf(u8, out.written(), c[1]) != null);
+        try std.testing.expect(main.cur_ltype == null);
     }
 }
 
@@ -1131,6 +1256,10 @@ pub fn emitNode(
 ) !bool {
     const full = !plain;
     const z = Z{ .v = if (match and !onWorkingPlane(stream, e.off)) layer_z else 0 };
+    // The node's dash style reaches each writer below through `main.cur_ltype`.
+    const saved_ltype = main.cur_ltype;
+    main.cur_ltype = lineTypeOf(stream, e);
+    defer main.cur_ltype = saved_ltype;
     switch (e.td) {
         // Line (td2): size 140, start (y,x) at +104, end (y,x) at +120.
         2 => {
@@ -1142,7 +1271,7 @@ pub fn emitNode(
             const y0 = coord(stream, e.off + 104) * k;
             const x1 = coord(stream, e.off + 128) * k;
             const y1 = coord(stream, e.off + 120) * k;
-            try w.print("0\nLINE\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n6\nByLayer\n370\n{d}\n", .{ gen.take(), owner, layer, lw });
+            try w.print("0\nLINE\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n6\n{s}\n370\n{d}\n", .{ gen.take(), owner, layer, ltOr("ByLayer"), lw });
             try writePen(w, pen);
             try w.print("100\nAcDbLine\n10\n{d:.6}\n20\n{d:.6}\n30\n{f}\n11\n{d:.6}\n21\n{d:.6}\n31\n{f}\n", .{ x0, y0, z, x1, y1, z });
             try growRec(bbox, ext, x0, y0);
@@ -1203,8 +1332,8 @@ pub fn emitNode(
                 return false;
             };
             const circle = !full and o.circle();
-            try w.print("0\n{s}\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n6\nByLayer\n370\n{d}\n", .{
-                if (circle) "CIRCLE" else "ELLIPSE", gen.take(), owner, layer, lw,
+            try w.print("0\n{s}\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n6\n{s}\n370\n{d}\n", .{
+                if (circle) "CIRCLE" else "ELLIPSE", gen.take(), owner, layer, ltOr("ByLayer"), lw,
             });
             try writePen(w, pen);
             if (circle) {
@@ -1233,8 +1362,8 @@ pub fn emitNode(
                 size_bad[6] += 1;
                 return false;
             };
-            try w.print("0\n{s}\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n6\nByLayer\n370\n{d}\n", .{
-                if (a.full) "CIRCLE" else "ARC", gen.take(), owner, layer, lw,
+            try w.print("0\n{s}\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n6\n{s}\n370\n{d}\n", .{
+                if (a.full) "CIRCLE" else "ARC", gen.take(), owner, layer, ltOr("ByLayer"), lw,
             });
             try writePen(w, pen);
             try w.print("100\nAcDbCircle\n10\n{d:.6}\n20\n{d:.6}\n30\n{f}\n40\n{d:.6}\n", .{ a.cx, a.cy, z, a.r });
@@ -1304,6 +1433,25 @@ pub fn emitNode(
                     }
                     if (end - start >= 2) try emitLwPolyline(w, layer, lw, pen, match, points[start..end], false, z, gen, nn, owner);
                     start = v + 1;
+                }
+            } else if ((match or full) and m < points.len and arcPolylineBreaks(stream, e.off, n) and arcBreaksFound(stream, e, n, k, points[0..m])) {
+                // The same pieces with arc vertices: each corner is found in order among the
+                // written points, and a piece runs from one corner to the next cut.
+                var j: usize = 0;
+                var start: usize = 0;
+                for (0..n) |v| {
+                    if (vertexByte(stream, e.off, v, 17) != vt_corner) continue;
+                    j = cornerAt(stream, e, v, k, points[0..m], j).?;
+                    if (v + 1 < n and vertexByte(stream, e.off, v, 16) & 0x80 != 0) continue;
+                    var end = j + 1;
+                    // A last vertex on the first closes nothing more.
+                    if (v + 1 == n and closed and !samePoint(points[j], points[0])) {
+                        points[m] = points[0];
+                        end = m + 1;
+                    }
+                    if (end - start >= 2) try emitLwPolyline(w, layer, lw, pen, match, points[start..end], false, z, gen, nn, owner);
+                    start = j + 1;
+                    if (v + 1 < n) start = cornerAt(stream, e, v + 1, k, points[0..m], j).?;
                 }
             } else if (match or full) {
                 try emitLwPolyline(w, layer, lw, pen, match, points[0..m], closed, z, gen, nn, owner);
@@ -1473,6 +1621,46 @@ fn polylineBreaks(stream: []const u8, off: usize, n: usize) bool {
         if (i + 1 < n and vertexByte(stream, off, i, 16) & 0x80 == 0) hidden = true;
     }
     return hidden;
+}
+
+/// `polylineBreaks` for a polyline with arc vertices (`vt_arc`). Each arc lies between two
+/// corners and two drawn segments, and the first and last vertices are corners, so every hidden
+/// segment runs between two corners that the written points keep. plugin.combined.11's HVAC
+/// Splitter holds 11 vertices, 2 of them arcs and 3 segments hidden. Vectorworks writes it as
+/// 2 LWPOLYLINEs that carry the arcs as bulges, and a LINE.
+fn arcPolylineBreaks(stream: []const u8, off: usize, n: usize) bool {
+    var hidden = false;
+    var arcs = false;
+    for (0..n) |i| {
+        const t = vertexByte(stream, off, i, 17);
+        if (t == vt_arc) {
+            if (i == 0 or i + 1 == n) return false;
+            if (vertexByte(stream, off, i - 1, 17) != vt_corner or vertexByte(stream, off, i + 1, 17) != vt_corner) return false;
+            if (vertexByte(stream, off, i - 1, 16) & 0x80 == 0 or vertexByte(stream, off, i, 16) & 0x80 == 0) return false;
+            arcs = true;
+        } else if (t != vt_corner) return false;
+        if (i + 1 < n and vertexByte(stream, off, i, 16) & 0x80 == 0) hidden = true;
+    }
+    return hidden and arcs;
+}
+
+/// The index of corner vertex `v` among the written points `pts`, from index `from` on, or null.
+fn cornerAt(stream: []const u8, e: Edge, v: usize, k: f64, pts: []const Pt, from: usize) ?usize {
+    const base = e.off + 144 + 36 * v;
+    const g = framePoint(stream, e.frame_at, coord(stream, base + 8), coord(stream, base));
+    const p = Pt{ .x = g[0] * k, .y = g[1] * k };
+    for (from..pts.len) |j| if (samePoint(pts[j], p)) return j;
+    return null;
+}
+
+/// Whether `cornerAt` finds every corner vertex of the polyline at `e`, in order.
+fn arcBreaksFound(stream: []const u8, e: Edge, n: usize, k: f64, pts: []const Pt) bool {
+    var j: usize = 0;
+    for (0..n) |v| {
+        if (vertexByte(stream, e.off, v, 17) != vt_corner) continue;
+        j = cornerAt(stream, e, v, k, pts, j) orelse return false;
+    }
+    return true;
 }
 
 /// Rewrite the vertices `pts[0..n]` of a polyline (td21) in place for DXF and return how
@@ -2374,7 +2562,7 @@ pub fn emitSpline(w: anytype, layer: []const u8, lw: i16, pen: ?Pen, sp: Spline,
         if (p.bulge != 1) rational = true;
     };
     const flags: u8 = (if (sp.closed) @as(u8, 11) else 8) | (if (rational) @as(u8, 4) else 0);
-    try w.print("0\nSPLINE\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n6\nByLayer\n370\n{d}\n", .{ gen.take(), owner, layer, lw });
+    try w.print("0\nSPLINE\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n6\n{s}\n370\n{d}\n", .{ gen.take(), owner, layer, ltOr("ByLayer"), lw });
     try writePen(w, pen);
     try w.print("100\nAcDbSpline\n210\n0.0\n220\n0.0\n230\n1.0\n70\n{d}\n71\n2\n72\n{d}\n73\n{d}\n74\n0\n" ++
         "42\n0.000000001\n43\n0.0000000000001\n", .{ flags, nc + 3, nc });
@@ -2404,7 +2592,7 @@ pub fn emitSpline(w: anytype, layer: []const u8, lw: i16, pen: ?Pen, sp: Spline,
 /// height `z`. `emitSpline` writes uniform knots. A td13 rounded rectangle takes
 /// `unsupported_nodes.native_knots`, the knots of the reference SPLINEs of such rectangles.
 pub fn emitSplineKnots(w: anytype, layer: []const u8, lw: i16, pen: ?Pen, ctrl: []const [2]f64, k: f64, knots: []const f64, z: f64, gen: *HandleGen, owner: u32) !void {
-    try w.print("0\nSPLINE\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n6\nByLayer\n370\n{d}\n", .{ gen.take(), owner, layer, lw });
+    try w.print("0\nSPLINE\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n6\n{s}\n370\n{d}\n", .{ gen.take(), owner, layer, ltOr("ByLayer"), lw });
     try writePen(w, pen);
     try w.print("100\nAcDbSpline\n210\n0.0\n220\n0.0\n230\n1.0\n70\n11\n71\n2\n72\n{d}\n73\n{d}\n74\n0\n" ++
         "42\n0.000000001\n43\n0.0000000000001\n", .{ knots.len, ctrl.len });
@@ -2467,6 +2655,8 @@ pub fn maskOutline(stream: []const u8, e: Edge, k: f64, classes: *const std.Auto
         3, 4, 5, 6, 10, 21, unsup_nodes.rbox_type => {},
         else => return null,
     }
+    // A foreground fill paints the foreground colour, so its background colour masks nothing.
+    if (foregroundFill(stream, e) != null) return null;
     var f = nodeFill(stream, e, classes) orelse return null;
     var unlined = false;
     if (f.own_pattern == 0 and !f.class_pattern and solidFill(stream, e.off, classes)) {
@@ -2486,7 +2676,26 @@ pub fn maskOutline(stream: []const u8, e: Edge, k: f64, classes: *const std.Auto
         q[4] = q[0];
         return q[0..5];
     }
-    return fillOutline(stream, e, k, q) orelse curveOutline(stream, e, k, q);
+    return fillOutline(stream, e, k, q) orelse curveOutline(stream, e, k, q) orelse openCornerOutline(stream, e, k, q);
+}
+
+/// The `WIPEOUT` outline of an open polyline (td 21) of corner vertices: its vertices closed
+/// back to the first, and without the last one when it repeats the first. The references of 9
+/// of 9 open, white-filled corner polylines mask them this way: 4 open vertices, or 5 whose ends
+/// meet, give a clip of 5. Null for any other node.
+pub fn openCornerOutline(stream: []const u8, e: Edge, k: f64, q: []Pt) ?[]Pt {
+    if (e.td != 21 or e.size < 144 or (e.size - 144) % 36 != 0 or e.off + e.size > stream.len) return null;
+    var n = (e.size - 144) / 36;
+    if (n < 3 or n + 1 > q.len or polylineClosed(stream, e.off, n)) return null;
+    for (0..n) |i| {
+        if (vertexByte(stream, e.off, i, 17) != vt_corner) return null;
+        const base = e.off + 144 + 36 * i;
+        q[i] = .{ .x = coord(stream, base + 8) * k, .y = coord(stream, base) * k };
+    }
+    if (q[n - 1].x == q[0].x and q[n - 1].y == q[0].y) n -= 1;
+    if (n < 3) return null;
+    q[n] = q[0];
+    return q[0 .. n + 1];
 }
 
 /// Node type 120, the gradient resource. Ref 9 of option.fill.gradient_applied is a td 120 named
@@ -2575,6 +2784,114 @@ const Fill = struct { colour: u16, pattern: i32, own_pattern: i32, class_pattern
 
 /// Flag 0x20 at `+0x24` takes the line style from the class.
 const flag_line_style_class: u16 = 0x20;
+
+/// A dash style (a resource node of type 96) as a DXF line type: its name and its elements in
+/// mm, a dash positive and a gap negative. The node holds a u8 segment count at `+97`, then f64
+/// lengths in inches from `+98`: the pattern length, then the end of each segment from the pattern
+/// start, dash and gap in turn. resource.linetype.dashed's ref 9 holds 4 segments, 0.22, then 0.1,
+/// 0.15, 0.17 and 0.22; Vectorworks writes it as `Rosetta-Dash`, 2.54, -1.27, 0.508 and -1.27 mm.
+pub const LineType = struct {
+    /// The name, made a valid DXF table name as a layer name is (`dxfName`).
+    name_buf: [layer_name_bytes]u8 = undefined,
+    name_len: usize = 0,
+    total: f64,
+    n: usize,
+    el: [max_dash_elements]f64,
+    used: bool = false,
+    /// The LTYPE record's handle, taken after the walk for a used line type.
+    handle: u32 = 0,
+
+    pub fn name(self: *const LineType) []const u8 {
+        return self.name_buf[0..self.name_len];
+    }
+
+    /// A line type named `n` (made a DXF table name), for the tests.
+    pub fn named(n: []const u8, total: f64, count: usize) LineType {
+        var t = LineType{ .total = total, .n = count, .el = undefined };
+        t.name_len = dxfName(&t.name_buf, n, layer_name_chars).len;
+        return t;
+    }
+};
+
+pub const max_dash_elements = 12;
+
+/// The dash style of type 96 node `off` named `name`, or null when its segments do not decode: a
+/// count from 1 to `max_dash_elements`, finite ends that do not go back, and a last end equal to
+/// the pattern length.
+pub fn decodeDashStyle(stream: []const u8, off: usize, size: usize, name: []const u8) ?LineType {
+    if (size < 98 or off + size > stream.len) return null;
+    var nb: [layer_name_bytes]u8 = undefined;
+    const nl = dxfName(&nb, name, layer_name_chars).len;
+    if (nl == 0) return null;
+    const n: usize = stream[off + 97];
+    if (n == 0 or n > max_dash_elements or 98 + 8 * (n + 1) > size) return null;
+    const total = coord(stream, off + 98);
+    if (!(total > 0) or !std.math.isFinite(total)) return null;
+    var t = LineType{ .name_buf = nb, .name_len = nl, .total = total * 25.4, .n = n, .el = undefined };
+    var prev: f64 = 0;
+    for (0..n) |i| {
+        const end = coord(stream, off + 106 + 8 * i);
+        if (!std.math.isFinite(end) or end < prev) return null;
+        const len = (end - prev) * 25.4;
+        t.el[i] = if (i % 2 == 0) len else -len;
+        prev = end;
+    }
+    if (@abs(prev - total) > 1e-9 * total) return null;
+    return t;
+}
+
+/// The dash styles of the document an export writes, by the ref a negative line style names, and
+/// what the export needs to place them. `exportDxf` sets `main.line_types` for the length of the export.
+pub const LineTypes = struct {
+    by_ref: std.AutoHashMap(u16, LineType),
+    classes: *const std.AutoHashMap(u16, usize),
+    /// `--classes-as-layers`: a dash style taken from the class goes on the class layer, and the
+    /// entity is ByLayer, as resource.class.attributes's `Rosetta-Blue` is written.
+    class_layers: bool,
+    /// `$LTSCALE`: the layer scale in the drawing unit, as Vectorworks writes it (50 in a mm
+    /// document at 1:50, 50 / 25.4 in an inch one). The elements stay in mm.
+    ltscale: f64,
+};
+
+/// Set `main.cur_ltype` to node `e`'s line type and return the value it held, for a writer that
+/// draws a node outside `emitNode`: `main.cur_ltype = setLineType(stream, e)` before, and the
+/// returned value put back after.
+pub fn setLineType(stream: []const u8, e: Edge) ?[]const u8 {
+    const saved = main.cur_ltype;
+    main.cur_ltype = lineTypeOf(stream, e);
+    return saved;
+}
+
+/// `main.cur_ltype`, or `d` when it is null.
+pub fn ltOr(d: []const u8) []const u8 {
+    return main.cur_ltype orelse d;
+}
+
+/// The group 6 value Vectorworks writes for node `e`, or null for a solid or no line style. A dash
+/// style names its line type. One taken from the class (flag 0x20) is ByLayer with
+/// `--classes-as-layers`, since its class layer carries it.
+pub fn lineTypeOf(stream: []const u8, e: Edge) ?[]const u8 {
+    const lt = main.line_types orelse return null;
+    const style = nodeLineStyle(stream, e, lt.classes) orelse return null;
+    if (style >= 0 or style < -0xffff) return null;
+    const t = lt.by_ref.getPtr(@intCast(-style)) orelse return null;
+    const by_class = std.mem.readInt(u16, stream[e.off + 0x24 ..][0..2], .little) & flag_line_style_class != 0;
+    if (by_class and lt.class_layers) return "ByLayer";
+    t.used = true;
+    return t.name();
+}
+
+/// The line type of class record `co`'s dash style, or null for a solid one: a class layer
+/// takes it with `--classes-as-layers`.
+pub fn classLineType(stream: []const u8, co: usize) ?[]const u8 {
+    const lt = main.line_types orelse return null;
+    if (co + 94 > stream.len) return null;
+    const style = std.mem.readInt(i32, stream[co + 90 ..][0..4], .little);
+    if (style >= 0 or style < -0xffff) return null;
+    const t = lt.by_ref.getPtr(@intCast(-style)) orelse return null;
+    t.used = true;
+    return t.name();
+}
 
 /// A node's line style, as the app reports it: the class's `i32` at `+90` when flag 0x20 at
 /// `+0x24` is set, and the node's own `i32` at `+0x50` otherwise. 0 draws no outline, 2 a
@@ -2933,15 +3250,55 @@ pub fn writePen(w: anytype, pen: ?Pen) !void {
 /// references writes them so.
 pub fn writeStyle(w: anytype, lw: i16, pen: ?Pen, match: bool) !void {
     if (!match) {
-        try w.print("6\nByLayer\n370\n{d}\n", .{lw});
+        try w.print("6\n{s}\n370\n{d}\n", .{ ltOr("ByLayer"), lw });
         return writePen(w, pen);
     }
-    try w.writeAll("6\nContinuous\n");
+    try w.print("6\n{s}\n", .{ltOr("Continuous")});
     try writePen(w, pen);
     try w.print("440\n33554687\n370\n{d}\n", .{lw});
 }
 
 const HatchFill = struct { q: []Pt, colour: ?FillColour };
+
+/// The fill colour of a node whose own fill pattern, the `i32` at `+0x64` with flag 0x80
+/// clear, is 2: a solid fill in the foreground fill colour, the `u16` at `+0x56`. Pattern 1
+/// fills in the background colour at `+0x58`. Null for every other node, and under flag 0x40,
+/// whose class colour is not measured for this pattern. The rosetta corpus holds 6 such nodes,
+/// each with foreground 0x0101 (black) and background 0x0100 (white), and the reference fills
+/// each black: 3 boxes, a polygon and 2 arcs in plug-in objects.
+pub fn foregroundFill(stream: []const u8, e: Edge) ?u16 {
+    if (e.off + 0x68 > stream.len) return null;
+    if (std.mem.readInt(u16, stream[e.off + 0x24 ..][0..2], .little) & 0xc0 != 0) return null;
+    if (std.mem.readInt(i32, stream[e.off + 0x64 ..][0..4], .little) != 2) return null;
+    return std.mem.readInt(u16, stream[e.off + 0x56 ..][0..2], .little);
+}
+
+/// Whether `foregroundFill` is black: index 257, or a table colour of RGB 000000.
+pub fn blackForeground(stream: []const u8, e: Edge) bool {
+    const c = foregroundFill(stream, e) orelse return false;
+    if (c == solid_fill) return true;
+    const t = main.fill_table orelse return false;
+    return (t.rgb(c) orelse return false) == 0x000000;
+}
+
+/// The colour of a black `blackForeground` fill. The references write group 62 7.
+pub const black_fill = FillColour{ .vw = solid_fill, .aci = 7, .rgb = 0x000000 };
+
+/// The box (td 3) that the reference writes as one `SOLID` of colour 7 in place of its
+/// outline: a `blackForeground` box. Its 4 corners go to `q`. plugin.combined.07 holds 2 and
+/// plugin.combined.11 one, and each reference writes a SOLID alone.
+pub fn foregroundBox(stream: []const u8, e: Edge, k: f64, q: *[4]Pt) bool {
+    if (e.td != 3 or e.size != 188 or !blackForeground(stream, e)) return false;
+    return boxCorners(stream, e.off, k, q);
+}
+
+/// The arc (td 6) whose `blackForeground` fill the reference writes as a pie `HATCH`
+/// (`emitPieHatch`) before the arc: plugin.combined.12 holds 2.
+pub fn foregroundArc(stream: []const u8, e: Edge, k: f64) ?Arc {
+    if (e.td != 6 or !blackForeground(stream, e)) return null;
+    const a = arcGeom(stream, e.off, e.size, k) orelse return null;
+    return if (a.full) null else a;
+}
 
 /// The outline and colour of a solid-filled box or closed polygon whose fill is a colour
 /// other than white, closed like `maskOutline`'s. A reference draws each of 13 red boxes
@@ -2954,6 +3311,12 @@ const HatchFill = struct { q: []Pt, colour: ?FillColour };
 /// reference writes a SOLID `HATCH` for its open polygon, whose POLYLINE has flag 128 only.
 pub fn hatchOutline(stream: []const u8, e: Edge, k: f64, classes: *const std.AutoHashMap(u16, usize), q: []Pt) ?HatchFill {
     if (holeContour(stream, e)) return null;
+    if (blackForeground(stream, e)) {
+        if (e.td != 5) return null;
+        const n = polygonVertices(stream, e, k, q, true) orelse return null;
+        q[n] = q[0];
+        return .{ .q = q[0 .. n + 1], .colour = black_fill };
+    }
     if (e.td == 6 or e.td == 21) {
         if (!solidFill(stream, e.off, classes)) return null;
     } else if (e.td != 3 and e.td != 5) return null;
@@ -3267,6 +3630,15 @@ fn pushPoint(q: []Pt, m: usize, p: Pt) usize {
     return m + 1;
 }
 
+/// `emitWipeout` for the mask of node `e`: it takes the node's dash style, as Vectorworks writes
+/// a masked box's WIPEOUT with the box's line type (resource.linetype.dashed).
+pub fn emitNodeWipeout(w: anytype, stream: []const u8, e: Edge, layer: []const u8, lw: i16, q: []const Pt, z: Z, gen: *HandleGen, owner: u32) !bool {
+    const saved = main.cur_ltype;
+    main.cur_ltype = lineTypeOf(stream, e);
+    defer main.cur_ltype = saved;
+    return emitWipeout(w, layer, lw, q, z, gen, owner);
+}
+
 /// A polygonal `WIPEOUT` over the closed outline `q`, in the reference's encoding: the
 /// insertion point is the outline's lower-left corner and `u`, `v` span a square of the
 /// outline's larger side. The clip vertices are in that square's unit frame, centred on
@@ -3280,10 +3652,10 @@ pub fn emitWipeout(w: anytype, layer: []const u8, lw: i16, q: []const Pt, z: Z, 
     }
     const s = @max(hi.x - lo.x, hi.y - lo.y);
     if (!(s > 0)) return false;
-    try w.print("0\nWIPEOUT\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n6\nContinuous\n62\n255\n440\n33554687\n370\n{d}\n" ++
+    try w.print("0\nWIPEOUT\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n6\n{s}\n62\n255\n440\n33554687\n370\n{d}\n" ++
         "100\nAcDbWipeout\n90\n0\n10\n{d:.6}\n20\n{d:.6}\n30\n{f}\n11\n{d:.6}\n21\n0.0\n31\n0.0\n" ++
         "12\n0.0\n22\n{d:.6}\n32\n0.0\n13\n1.0\n23\n1.0\n340\n0\n70\n7\n280\n1\n281\n50\n282\n50\n283\n0\n360\n0\n" ++
-        "71\n2\n91\n{d}\n", .{ gen.take(), owner, layer, lw, lo.x, lo.y, z, s, s, q.len });
+        "71\n2\n91\n{d}\n", .{ gen.take(), owner, layer, ltOr("Continuous"), lw, lo.x, lo.y, z, s, s, q.len });
     for (q) |p| try w.print("14\n{d:.9}\n24\n{d:.9}\n", .{ (p.x - lo.x) / s - 0.5, 0.5 - (p.y - lo.y) / s });
     try w.writeAll("290\n0\n");
     return true;
@@ -3324,6 +3696,27 @@ pub fn emitHatchHoles(w: anytype, layer: []const u8, q: []const Pt, holes: []con
         try hatchPath(w, h);
     }
     try w.writeAll("75\n0\n76\n1\n98\n0\n");
+}
+
+/// A solid `HATCH` over the pie of arc `a`, in plugin.combined.12's encoding: one boundary path
+/// of 3 edges, the arc counter-clockwise from its start (group 51 is the start plus the sweep,
+/// so 360 rather than 0), a line from its end to the centre, and a line from the centre to its
+/// start.
+pub fn emitPieHatch(w: anytype, layer: []const u8, a: Arc, z: f64, c: FillColour, gen: *HandleGen, owner: u32) !void {
+    try w.print("0\nHATCH\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n6\nByLayer\n370\n-3\n62\n{d}\n", .{ gen.take(), owner, layer, c.aci });
+    if (c.aci != 0) try w.print("420\n{d}\n", .{c.rgb});
+    const sweep = @mod(a.end - a.start, 360.0);
+    const s = std.math.degreesToRadians(a.start);
+    const t = std.math.degreesToRadians(a.start + sweep);
+    try w.print("100\nAcDbHatch\n10\n0.0\n20\n0.0\n30\n{d:.6}\n210\n0.0\n220\n0.0\n230\n1.0\n2\nSOLID\n70\n1\n71\n0\n91\n1\n92\n1\n93\n3\n" ++
+        "72\n2\n10\n{d:.9}\n20\n{d:.9}\n40\n{d:.9}\n50\n{d:.9}\n51\n{d:.9}\n73\n1\n" ++
+        "72\n1\n10\n{d:.9}\n20\n{d:.9}\n11\n{d:.9}\n21\n{d:.9}\n" ++
+        "72\n1\n10\n{d:.9}\n20\n{d:.9}\n11\n{d:.9}\n21\n{d:.9}\n97\n0\n75\n0\n76\n1\n98\n0\n", .{
+        z,
+        a.cx,                  a.cy,                  a.r,  a.start, a.start + sweep,
+        a.cx + a.r * @cos(t), a.cy + a.r * @sin(t), a.cx, a.cy,
+        a.cx,                  a.cy,                  a.cx + a.r * @cos(s), a.cy + a.r * @sin(s),
+    });
 }
 
 /// The edge count, the line edges and the empty source object list of one boundary path.
@@ -6639,6 +7032,8 @@ pub const xt_t = struct {
     pub const swept_surf = 67;
     /// OFFSET_SURF: field 9 is the base surface and 10 the offset distance.
     pub const offset_surf = 60;
+    /// SPUN_SURF: field 7 is the profile curve, 8 a point on the spin axis and 9 its direction.
+    pub const spun_surf = 68;
 };
 
 pub const xt_f = struct {
@@ -8723,6 +9118,48 @@ test "maskOutline: a white td21 is masked in model space, and a td13 in model sp
     }
 }
 
+test "openCornerOutline: an open corner polyline closes back to its first vertex, without a repeated end" {
+    const corners = [_][2]f64{ .{ 0, 203.2 }, .{ 914.4, 203.2 }, .{ 914.4, -203.2 }, .{ 0, -203.2 }, .{ 0, 203.2 } };
+    var q: [16]Pt = undefined;
+    // 4 open vertices, and 5 whose last repeats the first, as plugin.combined.11's duct.
+    for ([_]usize{ 4, 5 }) |n| {
+        var pl = [_]u8{0} ** (144 + 36 * corners.len);
+        for (corners[0..n], 0..) |c, i| {
+            const base = 144 + 36 * i;
+            std.mem.writeInt(u64, pl[base..][0..8], @bitCast(c[1]), .little);
+            std.mem.writeInt(u64, pl[base + 8 ..][0..8], @bitCast(c[0]), .little);
+            if (i % 2 == 0 and i + 1 < n) pl[base + 16] = 0x80;
+            pl[base + 17] = vt_corner;
+        }
+        const e = Edge{ .owner = 0, .off = 0, .td = 21, .size = 144 + 36 * n };
+        try std.testing.expect(fillOutline(&pl, e, 1, &q) == null);
+        const o = openCornerOutline(&pl, e, 1, &q).?;
+        try std.testing.expectEqual(@as(usize, 5), o.len);
+        for (0..4) |i| {
+            try std.testing.expectEqual(corners[i][0], o[i].x);
+            try std.testing.expectEqual(corners[i][1], o[i].y);
+        }
+        try std.testing.expectEqual(o[0], o[4]);
+        // Closed, it is `fillOutline`'s.
+        pl[144 + 36 * (n - 1) + 16] = 0x80;
+        try std.testing.expect(openCornerOutline(&pl, e, 1, &q) == null);
+    }
+}
+
+test "maskOutline: an open white corner polyline is masked" {
+    var s = TestStream{};
+    defer s.deinit();
+    _ = try s.node(128, 31);
+    var classes = std.AutoHashMap(u16, usize).init(std.testing.allocator);
+    defer classes.deinit();
+    try classes.put(0, 0);
+    const off = try testFilledPolygon(&s, 21, test_plate, mask_fill, 0, 0);
+    s.buf.items[off + 144 + 36 * 3 + 16] = 0;
+    const pl = Edge{ .owner = 0, .off = off, .td = 21, .size = std.mem.readInt(u32, s.buf.items[off..][0..4], .little) };
+    var q: [16]Pt = undefined;
+    try std.testing.expectEqual(@as(usize, 5), maskOutline(s.buf.items, pl, 1, &classes, .block, null, &q).?.len);
+}
+
 test "curveOutline: planar.polyline.asym and planar.arc.true as their reference clips" {
     // corner, arc of radius 7.5, bezier, corner, corner; open.
     const verts = [_]struct { f64, f64, u8, f64 }{
@@ -8765,6 +9202,59 @@ test "curveOutline: planar.polyline.asym and planar.arc.true as their reference 
         try std.testing.expectApproxEqAbs(c[1], w[c[0]].x, 1e-6);
         try std.testing.expectApproxEqAbs(c[2], w[c[0]].y, 1e-6);
     }
+}
+
+test "fill pattern 2: a black foreground fill hatches a polygon, makes a box a SOLID and masks nothing" {
+    var s = TestStream{};
+    defer s.deinit();
+    _ = try s.node(128, 31);
+    var classes = std.AutoHashMap(u16, usize).init(std.testing.allocator);
+    defer classes.deinit();
+    try classes.put(0, 0);
+    // As plugin.combined.11's "N": background 0x0100 (white), foreground 0x0101 (black).
+    const poly = try testFilledPolygon(&s, 5, test_plate, mask_fill, 0, 0);
+    const box = try s.node(188, 3);
+    for ([_]struct { usize, f64 }{ .{ 156, 0 }, .{ 164, 1 }, .{ 172, 40 }, .{ 180, 360 } }) |f| s.put(box + f[0], f[1]);
+    std.mem.writeInt(i32, s.buf.items[box + 0x50 ..][0..4], 2, .little);
+    std.mem.writeInt(u16, s.buf.items[box + 0x58 ..][0..2], mask_fill, .little);
+    for ([_]usize{ poly, box }) |off| {
+        std.mem.writeInt(u16, s.buf.items[off + 0x56 ..][0..2], solid_fill, .little);
+        std.mem.writeInt(i32, s.buf.items[off + 0x64 ..][0..4], 2, .little);
+    }
+    const pe = Edge{ .owner = 0, .off = poly, .td = 5, .size = std.mem.readInt(u32, s.buf.items[poly..][0..4], .little) };
+    const be = Edge{ .owner = 0, .off = box, .td = 3, .size = 188 };
+    var q: [16]Pt = undefined;
+    const h = hatchOutline(s.buf.items, pe, 1, &classes, &q).?;
+    try std.testing.expectEqual(@as(usize, 5), h.q.len);
+    try std.testing.expectEqual(@as(u8, 7), h.colour.?.aci);
+    try std.testing.expect(maskOutline(s.buf.items, pe, 1, &classes, .block, null, &q) == null);
+    var corners: [4]Pt = undefined;
+    try std.testing.expect(foregroundBox(s.buf.items, be, 1, &corners));
+    try std.testing.expect(hatchOutline(s.buf.items, be, 1, &classes, &q) == null);
+    // Pattern 1 fills in the background colour: the polygon is a white mask, the box no SOLID.
+    for ([_]usize{ poly, box }) |off| std.mem.writeInt(i32, s.buf.items[off + 0x64 ..][0..4], 1, .little);
+    try std.testing.expect(maskOutline(s.buf.items, pe, 1, &classes, .block, null, &q) != null);
+    try std.testing.expect(!foregroundBox(s.buf.items, be, 1, &corners));
+    // Flag 0x40 takes the colour from the class, which is not measured for pattern 2.
+    std.mem.writeInt(i32, s.buf.items[box + 0x64 ..][0..4], 2, .little);
+    std.mem.writeInt(u16, s.buf.items[box + 0x24 ..][0..2], 0x40, .little);
+    try std.testing.expect(foregroundFill(s.buf.items, be) == null);
+}
+
+test "emitPieHatch: plugin.combined.12's quarter pie, as its reference HATCH" {
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    var gen = HandleGen{};
+    try emitPieHatch(&out.writer, "0", .{ .cx = -6.35, .cy = 0, .r = 158.75, .start = 90, .end = 180, .full = false }, 0, black_fill, &gen, 0x1f);
+    const t = out.written();
+    try std.testing.expect(std.mem.indexOf(u8, t, "\n93\n3\n72\n2\n10\n-6.350000000\n20\n0.000000000\n40\n158.750000000\n50\n90.000000000\n51\n180.000000000\n73\n1\n") != null);
+    // The arc's end, then the centre, then its start.
+    try std.testing.expect(std.mem.indexOf(u8, t, "\n72\n1\n10\n-165.100000000\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, t, "\n11\n-6.350000000\n21\n158.750000000\n97\n0\n") != null);
+    // An arc ending at 0 degrees writes 360.
+    out.clearRetainingCapacity();
+    try emitPieHatch(&out.writer, "0", .{ .cx = -6.35, .cy = 0, .r = 158.75, .start = 270, .end = 0, .full = false }, 0, black_fill, &gen, 0x1f);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\n50\n270.000000000\n51\n360.000000000\n") != null);
 }
 
 test "maskOutline: a white box with fill pattern 0 gets no mask" {

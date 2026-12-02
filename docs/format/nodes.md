@@ -50,7 +50,9 @@ them) or a 56-byte header (also no UUID at `+56`; VW20 and VW21). Everything aft
 is 8 or 24 bytes shorter. The chain alone cannot tell the header length apart, because every size link holds under
 all three; the tag of type 76 can: the header length is the largest candidate at which every type-76 node has a
 printable tag right after it (`detectLayout`). In those documents, types 3 and 21 also lack 4 bytes at `+136`, after
-the bounding box; with 4 zero bytes put back, their sizes follow the current layout.
+the bounding box; with 4 zero bytes put back, their sizes follow the current layout. Under the 56-byte header a plug-in
+object (type 86) lacks them too: with them put back, its matrix and translation sit at `+240` and `+312`, in all 8
+plug-ins of a VW21 document. No 72-byte header document measured holds a plug-in, so type 86 keeps its bytes there.
 
 ### The 40-byte header of Vectorworks 2008
 
@@ -76,18 +78,109 @@ from reference 0; the owner addresses match them. `decode` moves each header's f
 widens the reference list to the 80-byte form (`widen2008`). The records after the header are shorter than in the
 80-byte layout: a rectangle (type 3) is 96 bytes against 108 in VW24 and an arc (type 6) 118 against 130.
 
-A layer (type 31) is 588 bytes after the header and holds its name as a Pascal string: a u8 length at `+108`, then the
-characters. Its design or sheet kind and its visibility are not read, so `widen2008` rewrites each layer as the
-VW20/VW21 layer record with that name, a design layer, visible at elevation 0. The header byte at `+19` lands on the
-active-layer byte (`+31`), where one layer per document has bit 0 set, but the export does not read it for this
+A layer (type 31) is 588 bytes after the header and holds its name as a Pascal string (a u8 length at `+108`, then the
+characters) and its drawing scale as an f64 at `+204` (1, 8, 16, 48, 64 and 360 across the 47 layers of the 15
+documents). Its design or sheet kind and its visibility are not read, so `widen2008` rewrites each layer as the
+VW20/VW21 layer record with that name and scale, a design layer, visible at elevation 0. The header byte at `+19` lands
+on the active-layer byte (`+31`), where one layer per document has bit 0 set, but the export does not read it for this
 layout, so `$CLAYER` is `0`.
 
-Every other record whose payload is not mapped gets one of two node types that belong to vwx-export, not to
-Vectorworks: 126 for a record and 117 for a record that opens a child list, so the lists still balance. Header `+4`,
-zero in every node of the other layouts, keeps the document's own type, so `decode --dump` shows it, and `decode`'s
-type census counts it. No reader handles 126 or 117, so these payloads are never read at 80-byte offsets: `dxf`
-writes the layers, nothing drawn yet, and one `vw2008_unread` report row per document type that names the type and
-the count. `solid` and `visible` exit 2 on this layout.
+Lines (type 2), 2D loci (type 17), rectangles (type 3) and arcs (type 6) have a 16-byte attribute prefix after the
+header instead of the 24-byte one of the 80-byte layout (`widenPrefix2008`):
+- line style as a signed byte at `+0` (`+0x50` i32 in the 80-byte layout);
+- line weight in mils as a u8 at `+1` (`+0x54` u16);
+- colours and pen bytes at `+2..+12` (`+0x56..+0x60`);
+- fill pattern as an i16 at `+12` (`+0x64` i32);
+- two zero bytes at `+14` (`+0x60` 4 bytes).
+
+After widening the prefix to 24 bytes, a line (52 + 8 = 60 payload bytes) and a locus (32 + 8 = 40) match the
+80-byte layout, and a rectangle (96 + 8 = 104) and an arc (118 + 8 = 126) match the VW20..VW23 layout, so a
+rectangle also gets the 4 zero bytes at `+136`. Over all 1,719 records of those four types in the 15 documents,
+every rectangle's rebuilt corners match its bounding box at `+104..+136`, and every arc's endpoints lie on one circle
+about its centre.
+
+The name table (type 55) is `4 + 68(n + 1)` bytes after the header, where `n` is the u32 entry count at `+0`: one
+68-byte zero slot at `+4`, then `n` 68-byte slots from `+72`, each holding a u32 ref at `+0` and a Pascal string of up
+to 63 bytes at `+4`. `widen2008` rewrites it as the UTF-16LE name table that `parseNameTable` reads (`appendNameTable2008`).
+
+A class definition (type 94) is 68 bytes after the header across all 226 class records in the 15 documents:
+- use-at-creation byte (`0x80` bit) at `+0` (`+80` in the 188-byte node);
+- fill foreground and background u16 indices at `+2..+6` (`+82..+86`);
+- pen foreground and background u16 indices at `+6..+10` (`+86..+90`);
+- line style as a signed byte at `+10` (`+90` i32);
+- line weight in mils as a u8 at `+11` (`+94` u16);
+- fill pattern as an i16 at `+12` (`+96` i32);
+- visibility as an i16 at `+66` (0 visible, -1 hidden; `+182` i16).
+
+`widen2008` rewrites each 68-byte class body as the 188-byte class record (`appendClass2008`), so class names, class
+visibility (`--omit-hidden-classes`, `--hide-class`), `--classes-as-layers`, and by-class line styles, line weights and
+fills work as in the 80-byte layout.
+
+The font table (type 74) is `2 + 262 × count` bytes after the header across all 15 documents: a u16 entry count at
+`+0`, then `count` 262-byte entries from `+2`, each holding a u16 zero at `+0`, a u16 font id at `+2`, and a Pascal
+font name at `+4`. `widen2008` rewrites it as the `82 + 518 × count` UTF-16LE font table (`appendFontTable2008`).
+
+A text record (type 10) is `166 + 2L + 18S + 4R + 10T + 10n` bytes after the header across all 422 text records in the
+15 documents:
+- the 16-byte attribute prefix at `+0..+16` (`widenPrefix2008`);
+- the 4×f64 header box at `+16..+48` (`+104..+136`), followed by the 4-byte gap at `+136`;
+- the u16 tab-stop count `T` at `+72` (`+164`) and u16 UTF-16LE unit count `n` at `+74` (`+166`);
+- the alignment point `(y, x)` at `+76..+92` (`+168..+184`) and baseline `(sin, cos)` unit vector at `+92..+108` (`+184..+200`);
+- the vertical and horizontal alignment bytes at `+140` and `+141` (`+232` and `+233`);
+- the u16 counts `L`, `S`, `R` at `+160..+166` (`+256..+262`), after a 4-byte gap before `L`;
+- from `+166`: `2L` line starts, `18S` style records (each holding the u16 font index at `+4`, face bits at `+6`, and
+  f64 world text size at `+10`, widened to 38 bytes with font at `+16`, face at `+18`, and size at `+22`), `4R` style
+  runs, `10T` tab stops, `8n` advance widths, and `2n` UTF-16LE units (`appendText2008`).
+
+An extrude record (type 24) is 224 bytes after the header across all 241 extrude records in the 15 documents:
+- the 16-byte attribute prefix at `+0..+16` (`widenPrefix2008`);
+- the 4×f64 header box at `+16..+48` (`+104..+136`), followed by the 4-byte gap at `+136`;
+- the 8-byte link and 6×f64 3D box at `+48..+104` (`+140..+196`), followed by an 8-byte gap at `+196..+204`;
+- the 9×f64 rotation matrix `M` at `+104..+176` (`+204..+276`) and 3×f64 translation `t` at `+176..+200` (`+276..+300`);
+- `u32 0`, `f64 z0`, `f64 z1` and `i32 -1` at `+200..+224` (`+300..+324`; `appendExtrude2008`).
+
+A vertex lattice (type 42) is `24 + 24 × c × r` bytes after the header across all 107 lattice records in the 15
+documents: the 16-byte attribute prefix at `+0..+16`, 4 flag bytes at `+16..+20` (`+104..+108`), the u16 column count
+`c` at `+20` (`+108`), the u16 row count `r` at `+22` (`+110`), and `c × r` 3D points `(x, y, z)` from `+24`.
+`widen2008` inserts the u16 point count `n = c × r` at `+112` (`appendLattice2008`). In 156 of the 241 extrudes the
+file omits the cached lattice child after a rectangle profile; `widen2008` synthesizes the 4×2 lattice from the
+rectangle's corners and `z0, z1` (`appendSyntheticLattice2008`), matching the 107 stored lattices to 1e-9 mm.
+
+Polygons (type 5, `52 + 16n` bytes after the header), polylines (type 21, `52 + 36n`), groups (type 11, 104) and
+rounded rectangles (type 13, 112) widen their 16-byte attribute prefix to 24 bytes and take the 4 zero bytes at `+136`
+after the bounding box (`validPoly2008`).
+
+Symbol instances (type 15, 162 bytes after the header) widen their prefix, take the 4-byte gap at `+136`, and append
+unit scale type 1 at `+254..+280` (`appendSymbolInstance2008`). Symbol definitions (type 16, 242 bytes) widen to 372
+bytes (`appendSymbolDef2008`), and resource folders (types 54 and 92, 56 bytes) keep their child lists open so symbol
+definitions inside them are reached.
+
+Plug-in objects (type 86, 252 bytes after the header) widen their prefix, take the 4-byte gap at `+136` and an 8-byte
+gap at `+232..+240` before the 9×f64 matrix and 3×f64 translation (`appendPlugin2008`). An attached tag node (type 76)
+of 4 bytes holding `gtap` or `gorp` widens to 84 bytes so `pluginDataGroup` recognises plug-in data groups.
+
+Record formats (type 47, `12 + 28N` bytes after the header) hold the u32 field count `N` at `+0`, the u16 parameter
+flag at `+8`, and `N` 28-byte fields from `+12`, each with u16 style at `+0`, u16 2008 offset at `+2`, 2 number-format
+bytes at `+4`, and a Pascal field name of up to 20 bytes at `+6` (`appendRecordFormat2008`). Records (type 48) hold the
+u32 format ref at `+0`, `u16 0` at `+4`, and the field body from `+6`, where a text-like field holds a `(u16 len, u16
+off)` slice into the ASCII string tail; `appendRecord2008` widens each text-like field to `(u32 byte_len, u32 byte_off)`
+into UTF-16LE strings and shifts the format offsets accordingly.
+
+End-marker records (type 125, 20 bytes after the header) have the same two 10-byte start and end marker groups as the
+80-byte layout (`+80..+100`, with no attribute prefix), so widening the header to 80 bytes gives the 100-byte record
+that `endMarkers` reads.
+
+Type 58 (6 bytes after the header, `u32` format ref and `u16` 1-based field index) is link-text-to-record metadata
+after a title-block text (`td10`, which already holds the text string), and the remaining type 76 records are tagged
+metadata (`mgpl`, `FNIP`, `LTSF`, `TDMD`); neither draws, so both stay unread.
+
+Every other record whose payload is not mapped, or that sits inside an unmapped child list, gets one of two node types
+that belong to vwx-export, not to Vectorworks: 126 for a record and 117 for a record that opens a child list, so the
+lists still balance. Header `+4`, zero in every node of the other layouts, keeps the document's own type, so
+`decode --dump` shows it, and `decode`'s type census counts it. No reader handles 126 or 117, so these payloads are
+never read at 80-byte offsets: `dxf` writes the layers, the classes, the symbols, groups, plug-ins and records, and the
+mapped 2D and 3D objects, and one `vw2008_unread` report row per unmapped document type that names the type and the
+count. `solid` and `visible` exit 2 on this layout.
 
 Six of the 15 documents also hold header-only nodes of type 128, 214 in all, which no other layout has. Each is 40
 bytes, all zero apart from its size, its type and `0x40` at `+19`, and each follows a rectangle (type 3) directly. The

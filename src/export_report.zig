@@ -154,7 +154,7 @@ pub const Row = struct {
     status: Status,
     reason: ?Reason = null,
     detail: ?[]const u8 = null,
-    /// The DXF form of a written row. These values belong to the NURBS nodes.
+    /// The DXF form of a written row. These values belong to the NURBS nodes, and `xt_faces` to td84 CSG owners.
     /// - `surface_mesh` on a td113: `POLYLINE` polyface meshes of `nurbs_nodes.mesh`. `detail`
     ///   is `td113 <trim kind> <method> <bound> deviation=<d> mm points=<n> triangles=<n>
     ///   dropped=<n>`. The deviation is in mm of the source document, before the DXF unit
@@ -167,6 +167,10 @@ pub const Row = struct {
     ///   of the curved trim pieces, and its bound is `exact` when that distance is 0. The
     ///   deviation measures distance only. The mesh area of a sampled mesh can exceed the
     ///   surface area.
+    /// - `xt_faces` on a td84 CSG owner, with `--vw-acis=0`: `3DFACE`s of `sab_mesh.faces`, the
+    ///   faces of a body whose curved faces are planes and spheres, within
+    ///   `mesh_polyface_tol`. `detail` ends `xt faces as <n> 3DFACE`. The row has no
+    ///   `b_surface faces` note and no `deviation`.
     /// - `spline` on a td111: one `SPLINE` per piece with the stored degree, knots, weights
     ///   and control points, in the units of the DXF.
     /// - `trim_of_surface` on a td111: the td111 holds (u, v) parameters of the td113 named in

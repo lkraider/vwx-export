@@ -1,0 +1,3 @@
+dxf      out.dxf  65727 bytes  AC1032  complete  layers 1  entities 0  blocks 9  inserts 9  solids 0
+  extents x -44.431..110.293  y -63.704..9.117  (mm, $INSUNITS 4)
+  spline solids  td113 written 0 declined 0  td84 written 0 declined 0  faceted td84 written 0 declined 0  td24 written 0 declined 0  td85 written 0 declined 0

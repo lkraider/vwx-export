@@ -93,23 +93,25 @@ vwx-export is checked against the DXF that Vectorworks 2027 itself writes, over 
 documents, each exported with up to 5 of Vectorworks' DXF export settings. One document in one setting is a
 comparison, 568 in all, and each one has a class with its reason.
 
-- **The same drawing as Vectorworks: 433 of 568.** Every compared measure is equal, or the drawn objects match
+- **The same drawing as Vectorworks: 435 of 568.** Every compared measure is equal, or the drawn objects match
   and only naming, polygon start points, the DXF header's extent box, a mesh's fineness or where a solid's seam
   lies differs.
-- **More than Vectorworks, nothing less: 67 of 568.** vwx-export also writes what Vectorworks leaves out or
+- **More than Vectorworks, nothing less: 71 of 568.** vwx-export also writes what Vectorworks leaves out or
   hides: hidden layers and classes on switched-off layers, the 3D form of an object next to its plan, a layer
   Vectorworks writes frozen, or a solid's edges beside its faces. `--match-vectorworks` leaves out what goes on
   switched-off layers.
-- **Real gaps: 58 of 568.** Vectorworks draws something that vwx-export does not, or draws differently:
+- **Real gaps: 48 of 568.** Vectorworks draws something that vwx-export does not, or draws differently:
   - parts of mechanical plug-in objects, and some curved or combined solids, drawn as edges or left out;
   - the contents of viewports;
   - the text of callouts and worksheet cells;
   - the text of angle and radius dimensions, the angle of a rounded line end marker and a complex line type;
   - in the default export only, the contents of a sheet: its viewports and title block.
-- **Vectorworks' own difference: 10 of 568.** In the settings that show hidden content, Vectorworks writes that
+- **Vectorworks' own difference: 14 of 568.** In the settings that show hidden content, Vectorworks writes that
   content 25.4 times too large in a document whose unit is set as 1 per inch; a visible copy of the same shape
-  is written at the right size by both. And in two solids, where a plane or a second sphere cuts a sphere,
-  Vectorworks' edge lies up to 0.044 mm off both surfaces; vwx-export's lies on them.
+  is written at the right size by both. And in three solids, where a plane or a second sphere cuts a sphere,
+  Vectorworks' edge lies up to 0.048 mm off both surfaces; vwx-export's lies on them. One of them Vectorworks
+  also writes as separate one-face lumps. And Vectorworks writes a solid swept from a circle about an axis that
+  touches the circle as 3D faces, even with solids on, where vwx-export writes the solid.
 
 [docs/COVERAGE.md](docs/COVERAGE.md) lists every gap in plain words, every comparison with its class and
 evidence, what the exports report they left out, and the known gaps that the corpus does not show

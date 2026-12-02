@@ -102,9 +102,12 @@ const emitHatchHoles = main.emitHatchHoles;
 const emitSpline = main.emitSpline;
 const emitSplineKnots = main.emitSplineKnots;
 const emitWipeout = main.emitWipeout;
+const emitNodeWipeout = main.emitNodeWipeout;
+const setLineType = main.setLineType;
 const eprint = main.eprint;
 const export_report = main.export_report;
 const extAdd = main.extAdd;
+const arcBbox = main.arcBbox;
 const field = main.field;
 const fillOutline = main.fillOutline;
 const fillPattern = main.fillPattern;
@@ -125,6 +128,9 @@ const hatchDefOf = main.hatchDefOf;
 const hatchLevel = main.hatchLevel;
 const hatchLevelCount = main.hatchLevelCount;
 const hatchOutline = main.hatchOutline;
+const foregroundArc = main.foregroundArc;
+const emitPieHatch = main.emitPieHatch;
+const black_fill = main.black_fill;
 const hatchPageUnits = main.hatchPageUnits;
 const hatchPath = main.hatchPath;
 const hatch_def_node = main.hatch_def_node;
@@ -226,6 +232,36 @@ test "writeTables: a layer with a colour writes groups 62 and 420, 62 negative w
     try std.testing.expect(std.mem.indexOf(u8, got, "2\nRosetta-Red\n70\n0\n62\n1\n420\n16711680\n6\nContinuous\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, got, "2\nRosetta-Blue\n70\n0\n62\n-5\n420\n255\n6\nContinuous\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, got, "2\nDesign Layer-1\n70\n0\n62\n7\n6\nContinuous\n") != null);
+}
+
+test "writeTables: a used dash style is an LTYPE record with its elements, and a class layer names its line type" {
+    const gpa = std.testing.allocator;
+    var classes = std.AutoHashMap(u16, usize).init(gpa);
+    defer classes.deinit();
+    var lt = main.LineTypes{ .by_ref = std.AutoHashMap(u16, main.LineType).init(gpa), .classes = &classes, .class_layers = true, .ltscale = 50 };
+    defer lt.by_ref.deinit();
+    var dash = main.LineType.named("Rosetta-Dash", 5.588, 4);
+    dash.used = true;
+    dash.handle = 0x300;
+    @memcpy(dash.el[0..4], &[_]f64{ 2.54, -1.27, 0.508, -1.27 });
+    try lt.by_ref.put(9, dash);
+    try lt.by_ref.put(10, main.LineType.named("Unused", 1, 1));
+    main.line_types = &lt;
+    defer main.line_types = null;
+    var blue = DxfLayer{ .handle = 0x101, .ltype = "Rosetta-Dash" };
+    blue.setName("Rosetta-Blue");
+    var tw: std.Io.Writer.Allocating = .init(gpa);
+    defer tw.deinit();
+    try writeTables(&tw.writer, &.{blue}, &.{}, &.{}, .{ 0, 0, 1, 1 }, true, false, 0);
+    const got = tw.written();
+    try std.testing.expect(std.mem.indexOf(u8, got, "2\nLTYPE\n5\n20\n330\n0\n100\nAcDbSymbolTable\n70\n4\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, got, "2\nRosetta-Dash\n70\n0\n3\n\n72\n65\n73\n4\n40\n5.588\n49\n2.54\n74\n0\n49\n-1.27\n74\n0\n49\n0.508\n74\n0\n49\n-1.27\n74\n0\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, got, "Unused") == null);
+    try std.testing.expect(std.mem.indexOf(u8, got, "2\nRosetta-Blue\n70\n0\n62\n7\n6\nRosetta-Dash\n") != null);
+    var hw: std.Io.Writer.Allocating = .init(gpa);
+    defer hw.deinit();
+    try writeHeader(&hw.writer, .{ 0, 0, 1, 1 }, null, true, 0x400, .mm);
+    try std.testing.expect(std.mem.indexOf(u8, hw.written(), "9\n$LTSCALE\n40\n50\n") != null);
 }
 
 /// The `schema` value of the header row of `vwx-export solid --schema=vwx-census/1`. A change to a
@@ -2250,6 +2286,18 @@ fn xtCylinderPatch(a: Allocator, x: *const Xt, sn: Xt.Node, a0: f64, a1: f64, h0
     return bsa.Surface.init(a, .{ .u_degree = 2, .v_degree = 1, .n_u = 2 * m + 1, .n_v = 2, .vertex_dim = 4, .rational = true, .u_closed = @abs(a1 - a0 - 2 * std.math.pi) <= 1e-9, .vertices = verts, .u_mult = mult, .v_mult = &.{ 2, 2 }, .u_knots = knots, .v_knots = &.{ h0, h1 } });
 }
 
+/// `XtRevolve.offPoles`: the distance from a sphere pole, in radii, within which an edge
+/// passes over it.
+const pole_near = 1e-3;
+
+/// The distance from `p` to the segment from `a` to `b`.
+fn segDist3(p: [3]f64, a: [3]f64, b: [3]f64) f64 {
+    const ab = sub3(b, a);
+    const l = dot3(ab, ab);
+    const f = if (l > 0) std.math.clamp(dot3(sub3(p, a), ab) / l, 0, 1) else 0;
+    return dist3(p, add3(a, scale3(ab, f)));
+}
+
 /// An XT CONE, SPHERE or TORUS. Each turns a profile in the half-plane of `axis` and `x` about
 /// `axis` through `p`. A point of the profile is its distance `rho` from the axis and its height
 /// `z` along the axis. A CONE's profile is the line rho = r + slope·z, with slope the tangent of
@@ -2267,6 +2315,7 @@ const XtRevolve = struct {
     slope: f64 = 0,
 
     pub fn of(x: *const Xt, sn: Xt.Node) !?XtRevolve {
+        if (sn.t == xt_t.spun_surf) return spunTorus(x, sn);
         const c = try x.vecField(sn, 7);
         switch (sn.t) {
             xt_t.cone => {
@@ -2288,6 +2337,64 @@ const XtRevolve = struct {
             },
             else => return null,
         }
+    }
+
+    /// A SPUN_SURF whose profile is a CIRCLE, or an ELLIPSE with equal radii, in a plane through the spin axis, as the TORUS it
+    /// is: the centre is the circle centre's foot on the axis, the major radius the circle
+    /// centre's distance from the axis, the minor radius the circle's. Its profile parameter is
+    /// the torus's, so a point maps to the same place on both. Null for another profile, or a
+    /// circle off the axis plane or centred on the axis.
+    fn spunTorus(x: *const Xt, sn: Xt.Node) !?XtRevolve {
+        const pc = x.nodes.get(try x.ptrField(sn, 7)) orelse return null;
+        if (pc.t != xt_t.circle and pc.t != xt_t.ellipse) return null;
+        const base = try x.vecField(sn, 8);
+        const ax = unit3(try x.vecField(sn, 9));
+        const ctr = try x.vecField(pc, xt_f.conic_centre);
+        const n = unit3(try x.vecField(pc, xt_f.conic_normal));
+        const b = try x.realField(pc, xt_f.conic_major);
+        if (!(b > 0)) return error.XtBad;
+        // An ELLIPSE with equal radii is a circle: solid.sweep.circle stores its profile so.
+        if (pc.t == xt_t.ellipse and @abs(try x.realField(pc, xt_f.conic_minor) - b) > 1e-9 * b) return null;
+        const h = dot3(sub3(ctr, base), ax);
+        const p = add3(base, scale3(ax, h));
+        const d = sub3(ctr, p);
+        const r = @sqrt(dot3(d, d));
+        // The plane of the circle holds the axis: its normal is across the axis, and the axis
+        // point lies in it, within 1e-9 of the circle radius.
+        if (@abs(dot3(n, ax)) > 1e-9 or @abs(dot3(sub3(base, ctr), n)) > 1e-9 * b or !(r > 1e-9 * b)) return null;
+        const xa = scale3(d, 1 / r);
+        return .{ .kind = .torus, .p = p, .axis = ax, .x = xa, .y = cross3(ax, xa), .r = r, .b = b };
+    }
+
+    /// A SPHERE `rv` turned so that no edge of `loops` passes over a pole, else `rv`. Its patch
+    /// is singular at the poles, and a pcurve cannot run across one. A sphere's axis is free.
+    /// Each edge is 64 chords between 65 samples, in source units after `pk`. It turns when a
+    /// chord passes within `pole_near` times the radius of a pole of `rv`, which covers the chord
+    /// sag of an edge on the sphere. The axis then becomes `rv.x` or `rv.y`, whichever keeps the
+    /// chords farther from its poles, if that clears `pole_near`; else it stays.
+    pub fn offPoles(rv: XtRevolve, pk: bsa.Place, loops: []const SabBody.Loop, coedges: []const SabBody.Coedge, edges: []const SabBody.Bedge, evals: []const EdgeEval) !XtRevolve {
+        if (rv.kind != .sphere) return rv;
+        const turned = [3]XtRevolve{
+            rv,
+            .{ .kind = .sphere, .p = rv.p, .axis = rv.x, .x = rv.y, .y = rv.axis, .r = rv.r },
+            .{ .kind = .sphere, .p = rv.p, .axis = rv.y, .x = rv.axis, .y = rv.x, .r = rv.r },
+        };
+        var near = [3]f64{ std.math.inf(f64), std.math.inf(f64), std.math.inf(f64) };
+        for (loops) |lp| for (coedges[lp.first..lp.end]) |c| {
+            const e = edges[c.edge];
+            var prev: ?[3]f64 = null;
+            for (0..65) |i| {
+                const q = (try evals[c.edge].at(e.t[0] + (e.t[1] - e.t[0]) * @as(f64, @floatFromInt(i)) / 64))[0];
+                const d = sub3(scale3(add3(q, pk.offset), 1 / pk.scale), rv.p);
+                if (prev) |d0| for (turned, &near) |t, *n| for ([2]f64{ t.r, -t.r }) |z| {
+                    n.* = @min(n.*, segDist3(scale3(t.axis, z), d0, d));
+                };
+                prev = d;
+            }
+        };
+        if (!(near[0] <= pole_near * rv.r)) return rv;
+        const k: usize = if (near[1] >= near[2]) 1 else 2;
+        return if (near[k] > pole_near * rv.r) turned[k] else rv;
     }
 
     /// A SPHERE `rv` turned about its centre so its axis is the normal of the one CIRCLE ring of
@@ -3607,6 +3714,9 @@ pub fn readXtSab(a: Allocator, x: *const Xt, place: bsa.Place, k: f64) !XtSabBod
             };
             switch (sn.t) {
                 xt_t.plane, xt_b.b_surface, xt_t.swept_surf, xt_t.offset_surf, xt_t.cylinder, xt_t.cone, xt_t.sphere, xt_t.torus => {},
+                xt_t.spun_surf => if (try XtRevolve.of(x, sn) == null) {
+                    types.other_face = true;
+                },
                 else => types.other_face = true,
             }
         } else if (n.t == xt_t.edge) {
@@ -3673,12 +3783,168 @@ pub fn readXtSab(a: Allocator, x: *const Xt, place: bsa.Place, k: f64) !XtSabBod
         // A shell with void on both sides belongs to a sheet body. Its boundary edges have one fin.
         const sheet = try x.charField(reg, xt_f.region_type) == 'V';
         if (sheet and shells.items.len > 1) return .{ .declined = "shells" };
-        b.* = switch (try readXtShell(a, x, place, k, fs.items, sheet, false)) {
+        var got = try readXtShell(a, x, place, k, fs.items, sheet, false);
+        if (sheet and got == .declined and std.mem.eql(u8, got.declined, "edge_ends")) {
+            if (try xtUntrimmedSheet(a, x, place, k, fs.items)) |sb| got = .{ .body = sb };
+        }
+        b.* = switch (got) {
             .body => |q| q,
             .declined => |d| return .{ .declined = d },
         };
     }
     return .{ .bodies = bodies };
+}
+
+/// A sheet shell of open `B_SURFACE` faces whose XT edges are boundary sides of their parameter
+/// rectangles, when `readXtShell` declined `edge_ends` because the XT topology gave the open
+/// `B_CURVE` edges one misplaced vertex (as in `spatial.sweep.pitch`, where two `13 × 2` helical
+/// `B_SURFACE` patches have one `VERTEX` 6.5 and 11.3 mm from their ends and no `EDGE` records for
+/// the other five rectangle sides). Each face gets the loop of its kept boundary sides (`sabLoop`),
+/// and a boundary side shared by two faces becomes one edge with partner coedges.
+fn xtUntrimmedSheet(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []const Xt.Node) !?SabBody {
+    const tol = 1e-6 * k;
+    var sfs: std.ArrayList(SabSurface) = .empty;
+    var out_faces: std.ArrayList(SabBody.Face) = .empty;
+    for (faces) |face| {
+        const sn = x.get(try x.ptrField(face, xt_f.face_surface), xt_b.b_surface) orelse return null;
+        const ns = x.get(try x.ptrField(sn, xt_b.nurbs), xt_b.nurbs_surf) orelse return null;
+        const bs = bsa.Surface.init(a, try xtSurfaceFields(a, x, ns)) catch |e| {
+            if (e == error.OutOfMemory) return e;
+            return null;
+        };
+        if (bs.closed_u or bs.closed_v) return null;
+        const f = switch (try sabSplineFace(a, bs, place, k)) {
+            .face => |q| q,
+            .declined => return null,
+        };
+        const sf = f.spline.sf;
+        var li = try x.ptrField(face, xt_f.face_loop);
+        if (li == 0) return null;
+        while (li != 0) {
+            const lp = x.get(li, xt_t.loop) orelse return null;
+            const fin0 = try x.ptrField(lp, xt_f.loop_fin);
+            var fni = fin0;
+            var steps: usize = 0;
+            while (true) : (steps += 1) {
+                if (steps > 4096) return null;
+                const fin = x.get(fni, xt_t.fin) orelse return null;
+                const e = x.get(try x.ptrField(fin, xt_f.fin_edge), xt_t.edge) orelse return null;
+                var c = x.nodes.get(try x.ptrField(e, xt_f.edge_curve)) orelse return null;
+                var tc: ?Xt.Node = null;
+                if (c.t == xt_t.trimmed_curve) {
+                    tc = c;
+                    c = x.nodes.get(try x.ptrField(c, xt_f.trimmed_basis)) orelse return null;
+                }
+                if (c.t != xt_b.b_curve) return null;
+                const bc = xtBCurve(a, x, c) catch |err| {
+                    if (err == error.OutOfMemory) return err;
+                    return null;
+                };
+                if (tc) |t| {
+                    const t0 = try x.realField(t, xt_f.trimmed_parm_1);
+                    const t1 = try x.realField(t, xt_f.trimmed_parm_2);
+                    const dom = bc.domain();
+                    if (@min(t0, t1) - dom[0] > 1e-6 or dom[1] - @max(t0, t1) > 1e-6) return null;
+                }
+                if (!xtCurveMatchesSide(bc, place, k, sf, tol)) return null;
+                fni = try x.ptrField(fin, xt_f.fin_forward);
+                if (fni == fin0) break;
+            }
+            li = try x.ptrField(lp, xt_f.loop_next);
+        }
+        const fminus = try x.charField(face, xt_f.face_sense) == '-';
+        try sfs.append(a, sf);
+        try out_faces.append(a, .{ .surface = f, .reversed = fminus != (try x.charField(sn, xt_f.geom_sense) == '-'), .loops = .{ out_faces.items.len, out_faces.items.len + 1 } });
+    }
+    var loops: std.ArrayList(SabBody.Loop) = .empty;
+    var coedges: std.ArrayList(SabBody.Coedge) = .empty;
+    var edges: std.ArrayList(SabBody.Bedge) = .empty;
+    var points: std.ArrayList([3]f64) = .empty;
+    const vertOf = struct {
+        pub fn at(al: Allocator, pts: *std.ArrayList([3]f64), p: [3]f64, t: f64) !usize {
+            for (pts.items, 0..) |q, i| if (dist3(p, q) <= t) return i;
+            try pts.append(al, p);
+            return pts.items.len - 1;
+        }
+    }.at;
+    for (sfs.items, 0..) |sf, fi| {
+        const lp = sabLoop(sf);
+        if (lp.declined != null) return null;
+        const range = [2][2]f64{
+            .{ sf.knots[0][0], sf.knots[0][sf.knots[0].len - 1] },
+            .{ sf.knots[1][0], sf.knots[1][sf.knots[1].len - 1] },
+        };
+        const first = coedges.items.len;
+        for (lp.sides[0..lp.n]) |side| {
+            const c = sab_sides[side];
+            const n = sf.n[c.dir];
+            const pts = try a.alloc([3]f64, n);
+            const ws = try a.alloc(f64, n);
+            for (pts, ws, 0..) |*p, *wt, m| {
+                p.* = sf.points[sf.at(c, m)];
+                wt.* = sf.weight(sf.at(c, m));
+            }
+            const v0 = try vertOf(a, &points, pts[0], tol);
+            const v1 = try vertOf(a, &points, pts[n - 1], tol);
+            if (v0 == v1) return null;
+            const uv = [2][2]f64{
+                .{ range[0][@intFromBool(sab_corner_uv[c.from][0])], range[1][@intFromBool(sab_corner_uv[c.from][1])] },
+                .{ range[0][@intFromBool(sab_corner_uv[c.to][0])], range[1][@intFromBool(sab_corner_uv[c.to][1])] },
+            };
+            const ci = coedges.items.len;
+            var matched: ?struct { ei: usize, rev: bool } = null;
+            for (edges.items, 0..) |ed, ei| {
+                const sp = ed.curve.spline;
+                if (sp.degree != sf.degree[c.dir] or sp.points.len != n or coedges.items[ed.coedge].partner != null) continue;
+                const fwd = for (pts, ws, sp.points, sp.weights) |p0, w0, p1, w1| {
+                    if (dist3(p0, p1) > tol or @abs(w0 - w1) > 1e-6) break false;
+                } else true;
+                const bwd = !fwd and for (0..n) |m| {
+                    if (dist3(pts[m], sp.points[n - 1 - m]) > tol or @abs(ws[m] - sp.weights[n - 1 - m]) > 1e-6) break false;
+                } else true;
+                if (fwd or bwd) {
+                    matched = .{ .ei = ei, .rev = if (fwd) c.reversed else !c.reversed };
+                    break;
+                }
+            }
+            if (matched) |m| {
+                const pci = edges.items[m.ei].coedge;
+                coedges.items[pci].partner = ci;
+                try coedges.append(a, .{ .partner = pci, .edge = m.ei, .reversed = m.rev, .loop = fi, .pcurve = .{ .line = uv } });
+            } else {
+                const ei = edges.items.len;
+                try edges.append(a, .{
+                    .v = .{ v0, v1 },
+                    .t = range[c.dir],
+                    .coedge = ci,
+                    .curve = .{ .spline = .{ .degree = sf.degree[c.dir], .knots = sf.knots[c.dir], .points = pts, .weights = ws, .face = fi } },
+                });
+                try coedges.append(a, .{ .partner = null, .edge = ei, .reversed = c.reversed, .loop = fi, .pcurve = .{ .line = uv } });
+            }
+        }
+        try loops.append(a, .{ .face = fi, .first = first, .end = coedges.items.len });
+    }
+    return .{ .faces = out_faces.items, .loops = loops.items, .coedges = coedges.items, .edges = edges.items, .points = points.items };
+}
+
+/// True when `bc` has the degree, control points and weights of one of `sf`'s four boundary sides
+/// (`sab_sides`), in either direction. `xtUntrimmedSheet` writes the surface's own knot vector and
+/// requires a `TRIMMED_CURVE` edge to span the full basis domain, so knots need not be compared.
+fn xtCurveMatchesSide(bc: bsa.Curve, place: bsa.Place, k: f64, sf: SabSurface, tol: f64) bool {
+    const n = bc.h.len;
+    for (sab_sides) |c| {
+        if (sf.degree[c.dir] != bc.basis.degree or sf.n[c.dir] != n) continue;
+        for ([2]bool{ false, true }) |rev| {
+            const ok = for (0..n) |m| {
+                const h = bc.h[if (rev) n - 1 - m else m];
+                const p = scale3(place.apply(.{ h[0] / h[3], h[1] / h[3], h[2] / h[3] }), k);
+                const si = sf.at(c, m);
+                if (dist3(p, sf.points[si]) > tol or @abs(h[3] - sf.weight(si)) > 1e-6) break false;
+            } else true;
+            if (ok) return true;
+        }
+    }
+    return false;
 }
 
 /// True when a fin in a loop has its other fin in a loop of a face of another shell.
@@ -3777,7 +4043,11 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
         var li = try x.ptrField(face, xt_f.face_loop);
         // writeSabBody points a face at the loop record after it, and xtCylinderFace reads
         // the angles of its edges. A whole SPHERE has no loop and gets a seam from pole to pole.
-        const loopless_sphere = li == 0 and sn.t == xt_t.sphere;
+        // So does a whole horn TORUS, its major radius equal to its minor: its profile circle
+        // runs from the point where it touches the axis around and back, a seam whose two
+        // ends are that one point.
+        const horn = if (li == 0) if (try XtRevolve.of(x, sn)) |q| q.kind == .torus and @abs(q.r - q.b) <= 1e-9 * q.b else false else false;
+        const loopless_sphere = li == 0 and (sn.t == xt_t.sphere or horn);
         if (li == 0 and !loopless_sphere) return .{ .declined = "face_loop" };
         while (li != 0) {
             if (loops.items.len - f.loops[0] > 4096) return error.XtBad;
@@ -4007,10 +4277,11 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
             };
             surfaces.items[fi] = bs;
         } else if (try XtRevolve.of(x, sn)) |sv| {
-            const rv = try sv.onRing(x, face);
             const whole = for (loops.items[f.loops[0]..]) |lp| {
                 if (lp.end - lp.first != 1 or !rings.contains(try x.ptrField(coedge_fin.items[lp.first], xt_f.fin_edge))) break false;
             } else true;
+            const ringed = try sv.onRing(x, face);
+            const rv = if (whole or poles.items.len != 0) ringed else try ringed.offPoles(pk, loops.items[f.loops[0]..f.loops[1]], coedges.items, edges.items, evals.items);
             const one = f.loops[1] - f.loops[0] == 1;
             const ring: ?SabBody.Coedge = if (!whole and rv.kind == .cone and f.loops[1] - f.loops[0] == 2) for (loops.items[f.loops[0]..f.loops[1]]) |lp| {
                 if (lp.end - lp.first != 1) continue;
@@ -4029,7 +4300,10 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
                 try points.append(a, pk.apply(pole.?));
                 sphere_pole = points.items.len - 1;
             }
-            if (loopless_sphere) {
+            if (loopless_sphere and horn) {
+                try points.append(a, pk.apply(rv.p));
+                sphere_ends = .{ points.items.len - 1, points.items.len - 1 };
+            } else if (loopless_sphere) {
                 var ends: [2]usize = undefined;
                 for (&ends, [2]f64{ -rv.r, rv.r }) |*q, z| {
                     try points.append(a, pk.apply(add3(rv.p, scale3(rv.axis, z))));
@@ -4037,7 +4311,14 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
                 }
                 sphere_ends = ends;
             }
-            const bs = if (loopless_sphere) try rv.patch(a, 0, 2 * std.math.pi, -std.math.pi / 2.0, std.math.pi / 2.0) else switch (try xtRevolveFace(a, rv, pk, tol, loops.items[f.loops[0]..], coedges.items, edges.items, evals.items, if (whole) f.reversed else null, pole, ring)) {
+            // The horn torus's profile angle runs from the axis point at -pi to the same point at pi.
+            // Both ends of that profile are the one axis point, so the patch also reads as closed
+            // across the profile. Those ends are poles, as on a sphere: the profile is open.
+            const bs = if (loopless_sphere and horn) hb: {
+                var q = try rv.patch(a, 0, 2 * std.math.pi, -std.math.pi, std.math.pi);
+                q.closed_v = false;
+                break :hb q;
+            } else if (loopless_sphere) try rv.patch(a, 0, 2 * std.math.pi, -std.math.pi / 2.0, std.math.pi / 2.0) else switch (try xtRevolveFace(a, rv, pk, tol, loops.items[f.loops[0]..], coedges.items, edges.items, evals.items, if (whole) f.reversed else null, pole, ring)) {
                 .surface => |q| q,
                 .declined => |d| return .{ .declined = d },
             };
@@ -4327,7 +4608,9 @@ fn xtSeamEdge(a: Allocator, bs: bsa.Surface, pk: bsa.Place, fi: usize, face_loop
         if (at_poles or (cap and side == 1)) {
             const vi = poles[if (cap) 0 else side];
             const p = points[vi];
-            t[side] = if (dist3(p, pk.apply(try c.eval(r[0]))) <= tol) r[0] else if (dist3(p, pk.apply(try c.eval(r[1]))) <= tol) r[1] else try xtCurveParam(c, pk, p, tol) orelse return .{ .declined = "closed_seam" };
+            // The second pole tries the far end first: a horn torus's two poles are one point,
+            // at both ends of its seam.
+            t[side] = if (side == 1 and dist3(p, pk.apply(try c.eval(r[1]))) <= tol) r[1] else if (dist3(p, pk.apply(try c.eval(r[0]))) <= tol) r[0] else if (dist3(p, pk.apply(try c.eval(r[1]))) <= tol) r[1] else try xtCurveParam(c, pk, p, tol) orelse return .{ .declined = "closed_seam" };
             lps[side] = std.math.maxInt(usize);
             first[side] = std.math.maxInt(usize);
             v[side] = vi;
@@ -4370,8 +4653,9 @@ fn xtSeamEdge(a: Allocator, bs: bsa.Surface, pk: bsa.Place, fi: usize, face_loop
 /// gives each EDGE its section 13 record once per owner. When it fails, every B-surface face
 /// refuses with its error. `bsurfAssocFace` checks the loops within `curved_tol`. The mesh
 /// lies within `bsurf_mesh_tol` of the surface, by the bound that `Mesh.bound` names. `left`
-/// holds the document point budget. Each mesh takes its point count from it.
-pub fn readBSurfaces(gpa: Allocator, stream: []const u8, tree: *const Tree, off: usize, k: f64, left: *usize) !?BSurfRead {
+/// holds the document point budget. Each mesh takes its point count from it. `first` stops
+/// after the first face that meshes, for a caller that only asks whether one does.
+pub fn readBSurfaces(gpa: Allocator, stream: []const u8, tree: *const Tree, off: usize, k: f64, left: *usize, first: bool) !?BSurfRead {
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
     const a = arena_state.allocator();
@@ -4421,6 +4705,7 @@ pub fn readBSurfaces(gpa: Allocator, stream: []const u8, tree: *const Tree, off:
         if (f.mesh) |m| {
             owner_left -|= m.pts.len;
             left.* -|= m.pts.len;
+            if (first) break;
         }
     }
     if (sweepFrame(stream, tree, off, k)) |sf| for (out.faces.items) |f| if (f.mesh) |m| for (m.pts) |*p| {
@@ -5420,7 +5705,7 @@ pub fn writeHeader(w: anytype, bbox: [4]f64, z: ?[2]f64, have_geom: bool, handse
             try w.print("9\n$EXTMAX\n10\n{d:.6}\n20\n{d:.6}\n30\n0.0\n", .{ bbox[2] + 0.0, bbox[3] + 0.0 });
         }
     }
-    try w.writeAll("9\n$LTSCALE\n40\n1.0\n");
+    try w.print("9\n$LTSCALE\n40\n{d}\n", .{if (main.line_types) |lt| lt.ltscale else 1.0});
     // `$ATTMODE` 1 draws each attribute by its own flag, and every ATTRIB is written with
     // flag 1, as Vectorworks writes both.
     try w.writeAll("9\n$ATTMODE\n70\n1\n");
@@ -5496,7 +5781,12 @@ pub fn writeTables(w: anytype, layers: []const DxfLayer, blocks: []const BlockDe
     try w.print("40\n{d:.6}\n41\n{d:.6}\n42\n50.0\n43\n0.0\n44\n0.0\n50\n0.0\n51\n0.0\n71\n0\n", .{ vh, vw / vh });
     try w.writeAll("72\n100\n73\n1\n74\n3\n75\n0\n76\n0\n77\n0\n78\n0\n0\nENDTAB\n");
 
-    try w.writeAll("0\nTABLE\n2\nLTYPE\n5\n20\n330\n0\n100\nAcDbSymbolTable\n70\n3\n");
+    var used: u32 = 0;
+    if (main.line_types) |lt| {
+        var it = lt.by_ref.valueIterator();
+        while (it.next()) |t| used += @intFromBool(t.used);
+    }
+    try w.print("0\nTABLE\n2\nLTYPE\n5\n20\n330\n0\n100\nAcDbSymbolTable\n70\n{d}\n", .{3 + used});
     for ([_]struct { h: u32, n: []const u8, d: []const u8 }{
         .{ .h = H_LTYPE_BYBLOCK, .n = "ByBlock", .d = "" },
         .{ .h = H_LTYPE_BYLAYER, .n = "ByLayer", .d = "" },
@@ -5504,6 +5794,16 @@ pub fn writeTables(w: anytype, layers: []const DxfLayer, blocks: []const BlockDe
     }) |t| {
         try w.print("0\nLTYPE\n5\n{X}\n330\n{X}\n100\nAcDbSymbolTableRecord\n100\nAcDbLinetypeTableRecord\n" ++
             "2\n{s}\n70\n0\n3\n{s}\n72\n65\n73\n0\n40\n0.0\n", .{ t.h, H_LTYPE_TABLE, t.n, t.d });
+    }
+    // Each used dash style, its elements in mm as Vectorworks writes them: `$LTSCALE` scales
+    // them to the drawing.
+    if (main.line_types) |lt| {
+        var it = lt.by_ref.valueIterator();
+        while (it.next()) |t| if (t.used) {
+            try w.print("0\nLTYPE\n5\n{X}\n330\n{X}\n100\nAcDbSymbolTableRecord\n100\nAcDbLinetypeTableRecord\n" ++
+                "2\n{s}\n70\n0\n3\n\n72\n65\n73\n{d}\n40\n{d}\n", .{ t.handle, H_LTYPE_TABLE, t.name(), t.n, t.total });
+            for (t.el[0..t.n]) |x| try w.print("49\n{d}\n74\n0\n", .{x});
+        };
     }
     try w.writeAll("0\nENDTAB\n");
 
@@ -5528,7 +5828,7 @@ pub fn writeTables(w: anytype, layers: []const DxfLayer, blocks: []const BlockDe
         try w.print("0\nLAYER\n5\n{X}\n330\n{X}\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n" ++
             "2\n{s}\n70\n{d}\n62\n{d}\n", .{ L.handle, H_LAYER_TABLE, L.name(), @intFromBool(L.frozen), if (L.hidden) -aci else aci });
         if (L.colour) |c| if (c.rgb) |rgb| try w.print("420\n{d}\n", .{rgb});
-        try w.print("6\nContinuous\n370\n-3\n390\n{X}\n", .{H_PLOTSTYLE_NORMAL});
+        try w.print("6\n{s}\n370\n-3\n390\n{X}\n", .{ L.ltype orelse "Continuous", H_PLOTSTYLE_NORMAL });
     }
     try w.writeAll("0\nENDTAB\n");
 
@@ -6805,7 +7105,7 @@ pub fn emitBlockMask(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32, colou
 pub fn emitMask(w: anytype, ctx: *const DefWalk, e: Edge, where: MaskScope, owner: u32, colours: ?ColourTable) !usize {
     if (!ctx.fills) return 0;
     const q = maskOutline(ctx.stream, e, ctx.k, ctx.class_record, where, colours, ctx.mask_points) orelse return 0;
-    if (!try emitWipeout(w, "0", nodeLineweight(ctx.stream, e, ctx.class_record), q, .{ .v = 0 }, ctx.gen, owner)) return 0;
+    if (!try emitNodeWipeout(w, ctx.stream, e, "0", nodeLineweight(ctx.stream, e, ctx.class_record), q, .{ .v = 0 }, ctx.gen, owner)) return 0;
     for (q) |p| try growRec(ctx.bbox, ctx.ext, p.x, p.y);
     ctx.masked.* += 1;
     return 1;
@@ -6817,6 +7117,15 @@ pub fn emitMask(w: anytype, ctx: *const DefWalk, e: Edge, where: MaskScope, owne
 /// reference, in three groups of 7, 64 and 3. Its 75th block fill, over a tree canopy, has an outline that is a td 21 node of cubic vertices (type 2), and `emitBlockCurve` writes it.
 pub fn emitBlockHatch(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32) !usize {
     if (!ctx.fills) return 0;
+    if (foregroundArc(ctx.stream, e, ctx.k)) |a| {
+        try emitPieHatch(w, "0", a, 0, black_fill, ctx.gen, owner);
+        // The pie is the centre and the arc: an arc left out after its fill grows nothing else.
+        try growRec(ctx.bbox, ctx.ext, a.cx, a.cy);
+        arcBbox(ctx.bbox, a);
+        try extAdd(ctx.ext, .{ .arc = .{ .cx = a.cx, .cy = a.cy, .r = a.r, .start = a.start, .sweep = @mod(a.end - a.start, 360.0) } });
+        ctx.hatched.* += 1;
+        return 1;
+    }
     const h = hatchOutline(ctx.stream, e, ctx.k, ctx.class_record, ctx.mask_points) orelse return 0;
     const c = h.colour orelse {
         ctx.hatch_declined.* += 1;
@@ -6939,7 +7248,7 @@ pub fn emitModelFills(w: anytype, stream: []const u8, e: Edge, k: f64, classes: 
         };
     };
     if (maskOutline(stream, e, k, classes, .model, null, q)) |m| {
-        if (try emitWipeout(w, layer, nodeLineweight(stream, e, classes), m, z, gen, H_BR_MODEL)) {
+        if (try emitNodeWipeout(w, stream, e, layer, nodeLineweight(stream, e, classes), m, z, gen, H_BR_MODEL)) {
             for (m) |p| bboxGrow(bbox, p.x, p.y);
             masked.* += 1;
             fills += 1;
@@ -6950,6 +7259,13 @@ pub fn emitModelFills(w: anytype, stream: []const u8, e: Edge, k: f64, classes: 
         if (n != 0) for (pq.q) |p| bboxGrow(bbox, p.x, p.y);
         fills += n;
     };
+    if (foregroundArc(stream, e, k)) |a| {
+        try emitPieHatch(w, layer, a, z.v, black_fill, gen, H_BR_MODEL);
+        bboxGrow(bbox, a.cx, a.cy);
+        arcBbox(bbox, a);
+        hatched.* += 1;
+        fills += 1;
+    }
     if (hatchOutline(stream, e, k, classes, q)) |h| {
         // The layer walk holds no allocator for contour outlines. It declines an owner's fill.
         if (h.colour != null and hasHoles(stream, e)) {
@@ -7051,7 +7367,11 @@ pub fn emitBlockCurve(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32) !?us
             } else ctx.hatch_declined.* += 1;
         } else ctx.hatch_declined.* += 1;
     }
-    try emitSpline(w, "0", nodeLineweight(ctx.stream, e, ctx.class_record), nodePen(ctx.stream, e, ctx.class_record), curve, ctx.gen, owner);
+    {
+        const saved_lt = setLineType(ctx.stream, e);
+        defer main.cur_ltype = saved_lt;
+        try emitSpline(w, "0", nodeLineweight(ctx.stream, e, ctx.class_record), nodePen(ctx.stream, e, ctx.class_record), curve, ctx.gen, owner);
+    }
     // The header takes the control points of a SPLINE, as the model-space SPLINE below does.
     for (curve.ctrl) |p| try growRec(ctx.bbox, ctx.ext, p.x, p.y);
     ctx.written[21] += 1;
@@ -7065,7 +7385,11 @@ pub fn emitBlockCurve(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32) !?us
 pub fn emitRoundedRect(w: anytype, ctx: *const DefWalk, e: Edge, r: unsup_nodes.RoundedRect, layer: []const u8, owner: u32, model: ?*[4]f64) !void {
     const k = ctx.k;
     const net = r.nativeNet();
-    try emitSplineKnots(w, layer, nodeLineweight(ctx.stream, e, ctx.class_record), nodePen(ctx.stream, e, ctx.class_record), &net, k, &unsup_nodes.native_knots, 0, ctx.gen, owner);
+    {
+        const saved_lt = setLineType(ctx.stream, e);
+        defer main.cur_ltype = saved_lt;
+        try emitSplineKnots(w, layer, nodeLineweight(ctx.stream, e, ctx.class_record), nodePen(ctx.stream, e, ctx.class_record), &net, k, &unsup_nodes.native_knots, 0, ctx.gen, owner);
+    }
     for (net) |p| {
         if (model) |b| bboxGrow(b, p[0] * k, p[1] * k) else try growRec(ctx.bbox, ctx.ext, p[0] * k, p[1] * k);
     }
@@ -8651,4 +8975,45 @@ test "xtRotateSeam: a closed curve started at a knot keeps its points" {
         const q = try c.eval(@mod(t, 4));
         try std.testing.expect(dist3(p, q) < 1e-12);
     }
+}
+
+test "XtRevolve.offPoles: an edge over a sphere pole turns the axis away from it; other edges and kinds keep it" {
+    const rv = XtRevolve{ .kind = .sphere, .p = .{ 0, 0, 0 }, .axis = .{ 0, 0, 1 }, .x = .{ 1, 0, 0 }, .y = .{ 0, 1, 0 }, .r = 1 };
+    const pk = bsa.Place{};
+    const loops = [_]SabBody.Loop{.{ .face = 0, .first = 0, .end = 1 }};
+    const coedges = [_]SabBody.Coedge{.{ .partner = null, .edge = 0, .reversed = false, .loop = 0 }};
+    // The edge runs along x at the height of the north pole and passes through it at t = 0.5.
+    const over = [_]SabBody.Bedge{.{ .v = .{ 0, 1 }, .t = .{ 0, 1 }, .coedge = 0, .curve = .{ .line = .{ .p = .{ -0.5, 0, 1 }, .d = .{ 1, 0, 0 } } } }};
+    const over_ev = [_]EdgeEval{.{ .line = .{ .p = .{ -0.5, 0, 1 }, .d = .{ 1, 0, 0 } } }};
+    const t = try rv.offPoles(pk, &loops, &coedges, &over, &over_ev);
+    // Turned to y: its poles (0, ±1, 0) lie 1.414 from the edge, those of x 1.118.
+    try std.testing.expectEqual([3]f64{ 0, 1, 0 }, t.axis);
+    try std.testing.expectEqual([3]f64{ 0, 0, 1 }, t.x);
+    try std.testing.expectEqual([3]f64{ 1, 0, 0 }, t.y);
+    try std.testing.expectEqual(rv.r, t.r);
+    // An edge 0.5 below the pole keeps the axis.
+    const clear_ev = [_]EdgeEval{.{ .line = .{ .p = .{ -0.5, 0, 0.5 }, .d = .{ 1, 0, 0 } } }};
+    try std.testing.expectEqual(rv.axis, (try rv.offPoles(pk, &loops, &coedges, &over, &clear_ev)).axis);
+    // Edges over a pole of each of the three axes: no turn clears them, so the axis stays.
+    const loop3 = [_]SabBody.Loop{.{ .face = 0, .first = 0, .end = 3 }};
+    const co3 = [_]SabBody.Coedge{
+        .{ .partner = null, .edge = 0, .reversed = false, .loop = 0 },
+        .{ .partner = null, .edge = 1, .reversed = false, .loop = 0 },
+        .{ .partner = null, .edge = 2, .reversed = false, .loop = 0 },
+    };
+    const ps = [3][3]f64{ .{ -0.5, 0, 1 }, .{ 1, -0.5, 0 }, .{ -0.5, 1, 0 } };
+    const ds = [3][3]f64{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 1, 0, 0 } };
+    var e3: [3]SabBody.Bedge = undefined;
+    var ev3: [3]EdgeEval = undefined;
+    for (ps, ds, &e3, &ev3, 0..) |p, d, *e, *ev, i| {
+        e.* = .{ .v = .{ 0, 1 }, .t = .{ 0, 1 }, .coedge = @intCast(i), .curve = .{ .line = .{ .p = p, .d = d } } };
+        ev.* = .{ .line = .{ .p = p, .d = d } };
+    }
+    const kept = try rv.offPoles(pk, &loop3, &co3, &e3, &ev3);
+    try std.testing.expectEqual(rv.axis, kept.axis);
+    try std.testing.expectEqual(rv.x, kept.x);
+    // A cone keeps its axis whatever its edges do.
+    var cone = rv;
+    cone.kind = .cone;
+    try std.testing.expectEqual(rv.axis, (try cone.offPoles(pk, &loops, &coedges, &over, &over_ev)).axis);
 }

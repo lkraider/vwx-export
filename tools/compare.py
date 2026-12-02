@@ -559,8 +559,8 @@ class Reference:
     """Geometry readers for a reference file, whichever format it is in.
 
     A DWG is read directly and a DXF is parsed here. Both are needed because
-    they answer different questions: the DWG is the honest baseline for what the
-    drawing contains, and the DXF is what LibreDWG's writer can represent, which
+    they answer different questions: the DWG is the unconverted baseline for what
+    the drawing contains, and the DXF is what LibreDWG's writer can represent, which
     is lossy for blocks and is the reason `dwgref` exists.
     """
 

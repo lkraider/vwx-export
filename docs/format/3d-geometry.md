@@ -164,6 +164,10 @@ What the exporter takes from the body (`readXtShells`, `readXtCurvedShells`, `re
 - solid regions only: a shell whose region type is `V` (void) is skipped;
 - faces on PLANE, CYLINDER, CONE, SPHERE, TORUS, B_SURFACE and OFFSET_SURF surfaces, edges on LINE, CIRCLE, ELLIPSE,
   B_CURVE or INTERSECTION curves, directly or as the basis of a TRIMMED_CURVE, or with no curve (a tolerant edge);
+- a SPUN_SURF (type 68: profile curve, a point on the spin axis, the axis direction) whose profile is a CIRCLE, or an
+  ELLIPSE of equal radii, in a plane through the axis: it is the TORUS that circle turns out. In
+  `solid.sweep.circle` the circle touches the axis, a horn torus, and its one face has no loop: the whole torus, with
+  a seam from the axis point around the profile and back to that point;
 - a fin runs from the vertex of its other fin to its own vertex; a face's loops follow the fins' forward pointers;
 - the face normal is the surface normal, negated once by a `-` face sense and once by a `-` surface sense.
 

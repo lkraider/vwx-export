@@ -10,9 +10,15 @@
 //! b = u. Otherwise a = u and b = v. Loop points are inverted onto the surface. A parameter
 //! within 1e-9 of the parameter range from a knot or a domain end is set to that knot.
 //! Consecutive points are joined by straight parameter segments. On a closed surface each
-//! segment runs the shorter way around a. A segment that crosses the seam is split there.
-//! The pieces lie in the domain strip. A piece on the seam lies on the seam side where the
-//! region is.
+//! segment runs the shorter way around a. A segment that crosses the seam is split there;
+//! an end on the seam lies on the side the segment reaches. The pieces lie in the domain
+//! strip. A piece on the seam lies on the seam side where the region is.
+//!
+//! Poles. A boundary b = const of a closed surface that lies within `tol` of one point is a
+//! pole: one point of the surface and a whole line of parameters. A loop through a pole that
+//! runs once around a, as on a face cut open along its seam from the pole, closes along the
+//! pole line once around a. Its region lies on the pole's side, so such a loop that has the
+//! region on its right is walked backwards at once.
 //!
 //! Checks, in order. Every refusal is a `bspline.Error`.
 //! - `Segments`: `tol` is not a positive finite number.
@@ -21,7 +27,8 @@
 //! - `ParameterNonfinite` and `TrimOffSurface`: a point is not finite or lies farther than
 //!   `tol` from the surface.
 //! - `TrimWinding`: a surface closed in both directions, a loop that runs around a more than
-//!   once, or an odd number of loops that run around a.
+//!   once, or an odd number of loops that run around a. A loop closed along a pole line runs
+//!   around a no times.
 //! - `TrimOrientation`: one loop has the region on its left and another on its right.
 //! - `TrimCrossing`: two pieces touch anywhere except the shared end of consecutive pieces,
 //!   or consecutive pieces run back over each other.
@@ -57,7 +64,9 @@ const Rect = bspline.Rect;
 pub const max_loop = 1024;
 /// The most points of all loops of one face.
 pub const max_total = 2048;
-/// A seam crossing adds one piece per segment.
+/// A seam crossing adds one piece per segment. A pole run adds two pieces per loop, which
+/// `Prep.alloc` makes room for; in this store a loop set that needs them all refuses with
+/// `TrimLoopPoints`.
 const max_pieces = 2 * max_total;
 /// The most refinement passes of `meshLoops`.
 const max_pass = 40;
@@ -85,6 +94,10 @@ const Prep = struct {
     max_dist: f64 = 0,
     /// Some loop runs around a.
     winds: bool = false,
+    /// The surface boundary at b = lo[1] and at b = hi[1] is one point, a pole.
+    pole: [2]bool = .{ false, false },
+    /// Some loop through a pole has the region on its right (see `build`).
+    pole_right: bool = false,
 
     /// Checks the loop and point counts. Returns the point total.
     fn countPoints(loops: []const []const V3) Error!usize {
@@ -108,7 +121,7 @@ const Prep = struct {
         errdefer gpa.free(ab);
         const first = try gpa.alloc(u32, nl);
         errdefer gpa.free(first);
-        const pieces = try gpa.alloc(Piece, 2 * total);
+        const pieces = try gpa.alloc(Piece, 2 * total + 2 * nl);
         errdefer gpa.free(pieces);
         const pfirst = try gpa.alloc(u32, nl);
         return .{ .ab = ab, .first = first, .pieces = pieces, .pfirst = pfirst };
@@ -149,11 +162,55 @@ const Prep = struct {
             }
         }
         prep.first[loops.len] = @intCast(at);
+        if (prep.closed) for (0..2) |e| {
+            // A pole: the boundary at this b lies within `tol` of one point at 8 values of a.
+            const b = if (e == 0) prep.lo[1] else prep.hi[1];
+            var q: [8]V3 = undefined;
+            for (&q, 0..) |*x, k| {
+                const a = prep.lo[0] + (prep.hi[0] - prep.lo[0]) * @as(f64, @floatFromInt(k)) / 8;
+                x.* = place.apply(try if (prep.swap) s.eval(b, a) else s.eval(a, b));
+            }
+            prep.pole[e] = for (q[1..]) |x| {
+                if (!(dist3(x, q[0]) <= tol)) break false;
+            } else true;
+        };
+    }
+
+    /// The a step of the segment from p to q the shorter way around a closed a, or null for a
+    /// segment along the seam. `segment` adds the same step to the turn.
+    fn aStep(prep: *const Prep, p: P2, q: P2) ?f64 {
+        const lo = prep.lo[0];
+        const hi = prep.hi[0];
+        const period = hi - lo;
+        if ((p[0] == lo or p[0] == hi) and (q[0] == lo or q[0] == hi)) return null;
+        var d = q[0] - p[0];
+        if (d > period / 2) d -= period else if (d <= -period / 2) d += period;
+        return d;
+    }
+
+    /// Whether loop point `p` lies on a pole.
+    fn onPole(prep: *const Prep, p: P2) bool {
+        return prep.pole[0] and p[1] == prep.lo[1] or prep.pole[1] and p[1] == prep.hi[1];
+    }
+
+    /// Adds the run of `turns` periods along the pole line from the end of the last piece.
+    /// It crosses the seam once, so it adds at most two pieces.
+    fn poleRun(prep: *Prep, li: u32, turns: f64) Error!void {
+        const lo = prep.lo[0];
+        const hi = prep.hi[0];
+        const e = prep.pieces[prep.n - 1].q;
+        if (turns > 0) {
+            try prep.push(e, .{ hi, e[1] }, li);
+            return prep.push(.{ lo, e[1] }, e, li);
+        }
+        try prep.push(e, .{ lo, e[1] }, li);
+        return prep.push(.{ hi, e[1] }, e, li);
     }
 
     /// Builds the pieces. `reverse` walks every loop backwards.
     fn build(prep: *Prep, reverse: bool) Error!void {
         prep.n = 0;
+        prep.pole_right = false;
         var winding: usize = 0;
         const period = prep.hi[0] - prep.lo[0];
         for (0..prep.nloops) |li| {
@@ -161,10 +218,37 @@ const Prep = struct {
             const st = prep.first[li];
             const len = prep.first[li + 1] - st;
             var turn: f64 = 0;
+            // A loop through a pole that runs once around a, as on a face cut open along its
+            // seam from the pole, closes along the pole line: the pole is one point of the
+            // surface and a whole line of parameters. The run goes once around a against the
+            // loop's turn, after the first segment that ends on the pole.
+            var pole_turns: f64 = 0;
+            if (prep.closed and (prep.pole[0] or prep.pole[1])) {
+                var pre: f64 = 0;
+                var at_lo: ?bool = null;
+                for (0..len) |k| {
+                    const p = prep.ab[st + k];
+                    pre += prep.aStep(p, prep.ab[st + (k + 1) % len]) orelse 0;
+                    if (at_lo == null and prep.onPole(p)) at_lo = prep.pole[0] and p[1] == prep.lo[1];
+                }
+                const r = @round(pre / period);
+                if (at_lo != null and @abs(pre / period - r) <= 1e-6 and @abs(r) == 1) {
+                    pole_turns = if (reverse) r else -r;
+                    // Walked forwards, the loop has the region on its left when it runs
+                    // against a (r = -1) above a pole at lo[1], or along a below a pole at
+                    // hi[1]. The seam pieces assume the region on the left.
+                    if (!reverse and (at_lo.? != (r < 0))) prep.pole_right = true;
+                }
+            }
             for (0..len) |k| {
                 const k0 = if (reverse) len - 1 - k else k;
                 const k1 = if (reverse) (2 * len - 2 - k) % len else (k + 1) % len;
                 try prep.segment(prep.ab[st + k0], prep.ab[st + k1], @intCast(li), &turn);
+                if (pole_turns != 0 and prep.onPole(prep.ab[st + k1]) and prep.n > prep.pfirst[li]) {
+                    try prep.poleRun(@intCast(li), pole_turns);
+                    turn += pole_turns * period;
+                    pole_turns = 0;
+                }
             }
             if (prep.n - prep.pfirst[li] < 3) return error.TrimLoops;
             if (prep.closed) {
@@ -205,6 +289,9 @@ const Prep = struct {
         if (d > period / 2) d -= period else if (d <= -period / 2) d += period;
         turn.* += d;
         if (d == raw) return prep.push(p, q, li);
+        // An end on the seam lies on the side the segment reaches: no split there.
+        if (qs) return prep.push(p, .{ if (d > 0) hi else lo, q[1] }, li);
+        if (ps) return prep.push(.{ if (d > 0) lo else hi, p[1] }, q, li);
         if (d > 0) {
             const t = (hi - p[0]) / (q[0] + period - p[0]);
             const b = p[1] + t * (q[1] - p[1]);
@@ -298,6 +385,13 @@ const Prep = struct {
     fn run(prep: *Prep, s: Surface, place: Place, loops: []const []const V3, tol: f64) Error!bool {
         try prep.init(s, place, loops, tol);
         try prep.build(false);
+        if (prep.pole_right) {
+            // A loop through a pole has the region on its right: walk every loop backwards.
+            try prep.build(true);
+            try prep.checkCrossing();
+            if (!try prep.regionLeft()) return error.TrimOrientation;
+            return false;
+        }
         // Ray parity is defined only for loops that do not cross.
         try prep.checkCrossing();
         const left = try prep.regionLeft();
@@ -317,6 +411,10 @@ const Store = struct {
         return .{ .ab = &st.ab, .first = &st.first, .pieces = &st.pieces, .pfirst = &st.pfirst };
     }
 };
+
+fn dist3(a: V3, b: V3) f64 {
+    return @sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
+}
 
 fn finite3(a: V3) bool {
     return std.math.isFinite(a[0]) and std.math.isFinite(a[1]) and std.math.isFinite(a[2]);
@@ -1351,6 +1449,107 @@ test "loops: a window across the seam of a closed cylinder in u and in v" {
             try testing.expect(@abs(m.uv[i][c] - m.uv[j][c]) < 0.5);
         };
         try testing.expect(@abs(meshArea(m)) > 0);
+    }
+}
+
+/// A whole rational unit sphere: u runs once around z from the +x seam, v from the south
+/// pole (v = 0) to the north pole (v = 1). Closed in u, with a pole at each end of v.
+fn sphere(net: *[180]f64) bspline.SurfaceFields {
+    const h = @sqrt(0.5);
+    const cu = [9][3]f64{ .{ 1, 0, 1 }, .{ 1, 1, h }, .{ 0, 1, 1 }, .{ -1, 1, h }, .{ -1, 0, 1 }, .{ -1, -1, h }, .{ 0, -1, 1 }, .{ 1, -1, h }, .{ 1, 0, 1 } };
+    const cv = [5][3]f64{ .{ 0, -1, 1 }, .{ 1, -1, h }, .{ 1, 0, 1 }, .{ 1, 1, h }, .{ 0, 1, 1 } };
+    for (cu, 0..) |pu, i| for (cv, 0..) |pv, j| {
+        const w = pu[2] * pv[2];
+        net[(i * 5 + j) * 4 ..][0..4].* = .{ w * pv[0] * pu[0], w * pv[0] * pu[1], w * pv[1], w };
+    };
+    return .{
+        .u_degree = 2,
+        .v_degree = 2,
+        .n_u = 9,
+        .n_v = 5,
+        .vertex_dim = 4,
+        .rational = true,
+        .u_closed = true,
+        .vertices = net,
+        .u_mult = &.{ 3, 2, 2, 2, 3 },
+        .v_mult = &.{ 3, 2, 3 },
+        .u_knots = &.{ 0, 0.25, 0.5, 0.75, 1 },
+        .v_knots = &.{ 0, 0.5, 1 },
+    };
+}
+
+test "loops: a sphere face cut open along its seam from a pole closes along the pole line" {
+    const a = testing.allocator;
+    var net: [180]f64 = undefined;
+    const s = try Surface.init(a, sphere(&net));
+    defer s.deinit(a);
+    // From the south pole up the seam to v = 0.3, once around, back down the seam: the cap
+    // below v = 0.3, which is the parameter rectangle [0, 1] x [0, 0.3]. The 3D loop visits
+    // the seam points twice and the pole once.
+    var uv: [8 + 16 + 7 + 1]P2 = undefined;
+    var n: usize = 0;
+    uv[n] = .{ 0, 0 };
+    n += 1;
+    for (1..9) |k| {
+        uv[n] = .{ 0, 0.3 * @as(f64, @floatFromInt(k)) / 8 };
+        n += 1;
+    }
+    for (1..17) |k| {
+        uv[n] = .{ @as(f64, @floatFromInt(k)) / 16, 0.3 };
+        n += 1;
+    }
+    for (1..8) |k| {
+        uv[n] = .{ 0, 0.3 - 0.3 * @as(f64, @floatFromInt(k)) / 8 };
+        n += 1;
+    }
+    var fwd: [uv.len - 1]V3 = undefined;
+    for (uv[0 .. uv.len - 1], &fwd) |q, *p| p.* = try s.eval(q[0], q[1]);
+    var back = fwd;
+    std.mem.reverse(V3, &back);
+    for ([_][]const V3{ &fwd, &back }, [_]bool{ true, false }) |l, cw| {
+        const d = try loopTrim(s, .{}, &.{l}, 1e-9);
+        try testing.expectEqual(cw, d.clockwise);
+        const m = try s.meshDomain(a, .{}, d, .{ .tol = 1e-3, .flip = d.clockwise });
+        defer m.deinit(a);
+        try testing.expect(m.deviation <= 1e-3);
+        // The 3D area is the cap area 2·pi·(1 + z) below the circle at height z, less the
+        // chord sag. The triangles at the pole have no area and are dropped.
+        const z = (try s.eval(0, 0.3))[2];
+        var area: f64 = 0;
+        for (m.tris) |t| {
+            const e1 = sub3(m.pts[t[1]], m.pts[t[0]]);
+            const e2 = sub3(m.pts[t[2]], m.pts[t[0]]);
+            const c = V3{ e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+            area += @sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]) / 2;
+        }
+        try testing.expectApproxEqRel(2 * std.math.pi * (1 + z), area, 1e-2);
+        try testing.expect(area <= 2 * std.math.pi * (1 + z));
+        try testing.expect(m.dropped > 0);
+        for (m.pts, m.uv) |p, q| {
+            try testing.expectApproxEqAbs(1, @sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]), 1e-12);
+            try testing.expect(q[1] <= 0.3 + 1e-12);
+        }
+    }
+}
+
+test "loops: a segment the short way across the seam that ends on the seam ends on the side it reaches" {
+    var store: Store = undefined;
+    var prep = store.prep();
+    prep.closed = true;
+    // The domain and a segment of a sphere face of solid.csg.add, where splitting at the seam
+    // left a piece 3e-16 long on the far side, which touched the seam run.
+    const lo = 0.305878871404852;
+    const hi = 6.589064178584438;
+    prep.lo = .{ lo, -std.math.pi / 2.0 };
+    prep.hi = .{ hi, 1.3694384060045661 };
+    const p = P2{ 0.3393174622008093, 0.9083144228726896 };
+    // q on the seam reached going down in u, and p on the seam left going up: one piece each.
+    for ([_][2]P2{ .{ p, .{ hi, 0.8356207541270901 } }, .{ .{ hi, 0.8356207541270901 }, p } }, [_][2]P2{ .{ p, .{ lo, 0.8356207541270901 } }, .{ .{ lo, 0.8356207541270901 }, p } }) |sg, want| {
+        prep.n = 0;
+        var turn: f64 = 0;
+        try prep.segment(sg[0], sg[1], 0, &turn);
+        try testing.expectEqual(@as(usize, 1), prep.n);
+        try testing.expectEqual(want, [2]P2{ prep.pieces[0].p, prep.pieces[0].q });
     }
 }
 
