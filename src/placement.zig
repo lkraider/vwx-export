@@ -1167,14 +1167,14 @@ pub fn bsurfLimit(owner_left: usize, document_left: usize) struct { usize, BSurf
 
 /// The `b_surface_mesh_budget` row of XT face `face` of the CSG owner at `off`. The reason is
 /// null. The polyface writer maps the face, and `limit` points of `budget` stop the mesh short
-/// of `bsurf_mesh_tol`.
-pub fn bsurfBudgetDiag(a: Allocator, off: usize, td: u8, face: u32, limit: usize, budget: BSurfBudget) !export_report.Diag {
+/// of `tol` mm.
+pub fn bsurfBudgetDiag(a: Allocator, off: usize, td: u8, face: u32, tol: f64, limit: usize, budget: BSurfBudget) !export_report.Diag {
     return .{
         .code = .b_surface_mesh_budget,
         .off = off,
         .td = td,
         .reason = null,
-        .detail = try std.fmt.allocPrint(a, "XT face {d}: the mesh within {d} mm needs more than {d} grid points. {d} is the {s} budget", .{ face, bsurf_mesh_tol, limit, limit, @tagName(budget) }),
+        .detail = try std.fmt.allocPrint(a, "XT face {d}: the mesh within {d} mm needs more than {d} grid points. {d} is the {s} budget", .{ face, tol, limit, limit, @tagName(budget) }),
     };
 }
 
@@ -1184,7 +1184,7 @@ test "complete export: a B-surface face over its point budget writes a b_surface
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
     const limit, const budget = bsurfLimit(100, bsurf_document_points);
-    try export_report.writeDiag(&out.writer, try bsurfBudgetDiag(arena.allocator(), 4096, 84, 7, limit, budget));
+    try export_report.writeDiag(&out.writer, try bsurfBudgetDiag(arena.allocator(), 4096, 84, 7, bsurf_mesh_tol, limit, budget));
     try std.testing.expectEqualStrings(
         "{\"schema\":\"vwx-export/1\",\"kind\":\"diagnostic\",\"code\":\"b_surface_mesh_budget\",\"source_offset\":4096,\"node_type\":84,\"reason\":null,\"detail\":\"XT face 7: the mesh within 0.01 mm needs more than 100 grid points. 100 is the owner budget\"}\n",
         out.written(),
@@ -1435,7 +1435,7 @@ const BSurfFace = struct {
     mesh: ?bsa.Mesh = null,
     why: []const u8 = "",
     category: bsa.Category = .missing_decoder,
-    /// Set when the face needs more grid points than `limit` to reach `bsurf_mesh_tol`.
+    /// Set when the face needs more grid points than `limit` to reach its mesh tolerance.
     budget: ?BSurfBudget = null,
     limit: usize = 0,
 };
@@ -1719,7 +1719,12 @@ fn pcurveGap(h: Hermite, fs: FitSurface, e: EdgeEval) !f64 {
 /// middle. Where the surfaces touch at a vertex end, the tangent there runs to the next node.
 /// Where they meet too flat for `fitMeet`, a node is the foot on `s1` when it lies within
 /// `tol` of `s2`, with the tangent of its neighbours' chord.
-fn fitIntersection(a: Allocator, s1: FitSurface, s2: FitSurface, chart: []const [3]f64, pa: [3]f64, pb: [3]f64, reach: f64, tol: f64) !FitRead {
+///
+/// A vertex end that lies off a surface by more than `tol` and at most `end_gap` lies off the
+/// curve where the surfaces meet, so no node reaches it: its segment passes once it is at most
+/// `end_gap` long. plugin.combined.01 holds such vertices 2.5e-3 to 6.5e-3 mm off.
+/// `end_off`, when given, receives the largest distance of a vertex end from either surface.
+fn fitIntersection(a: Allocator, s1: FitSurface, s2: FitSurface, chart: []const [3]f64, pa: [3]f64, pb: [3]f64, reach: f64, tol: f64, end_gap: f64, end_off: ?*f64) !FitRead {
     if (chart.len < 2) return .{ .declined = "chart_short" };
     if (dist3(chart[0], chart[chart.len - 1]) <= reach) return .{ .declined = "chart_closed" };
     var sig: [2]f64 = undefined;
@@ -1802,6 +1807,10 @@ fn fitIntersection(a: Allocator, s1: FitSurface, s2: FitSurface, chart: []const 
                 }
             }
         }
+        if (!ok and dist3(h.p.items[i], h.p.items[i + 1]) <= end_gap) {
+            const at_end = @max(if (i == 0) @max(off[0][0], off[0][1]) else 0, if (i + 2 == n) @max(off[1][0], off[1][1]) else 0);
+            ok = at_end > tol and at_end <= end_gap;
+        }
         if (ok) {
             i += 1;
             continue;
@@ -1815,6 +1824,7 @@ fn fitIntersection(a: Allocator, s1: FitSurface, s2: FitSurface, chart: []const 
         try uvs.insert(a, i + 1, m.uv);
         chord(&h, touch);
     }
+    if (end_off) |eo| eo.* = @max(@max(off[0][0], off[0][1]), @max(off[1][0], off[1][1]));
     return .{ .fit = h };
 }
 
@@ -2681,7 +2691,11 @@ fn xtCapSeamAngle(a: Allocator, rv: XtRevolve, pk: bsa.Place, lp: SabBody.Loop, 
     return null;
 }
 
-fn xtRevolveFace(a: Allocator, rv: XtRevolve, pk: bsa.Place, tol: f64, loops: []const SabBody.Loop, coedges: []const SabBody.Coedge, edges: []const SabBody.Bedge, evals: []const EdgeEval, whole: ?bool, pole: ?[3]f64, ring: ?SabBody.Coedge) !union(enum) { surface: bsa.Surface, declined: []const u8 } {
+/// The patch of the CONE, SPHERE or TORUS `rv` that the edges of `loops` bound, or the reason
+/// it declines. Each point of an edge must lie on the surface within `tol`, plus, near an end
+/// that lies off the surface by more than `tol` and at most the edge's `end_gaps`, that end's
+/// distance, fading to nothing at the other end.
+fn xtRevolveFace(a: Allocator, rv: XtRevolve, pk: bsa.Place, tol: f64, loops: []const SabBody.Loop, coedges: []const SabBody.Coedge, edges: []const SabBody.Bedge, evals: []const EdgeEval, end_gaps: []const f64, whole: ?bool, pole: ?[3]f64, ring: ?SabBody.Coedge) !union(enum) { surface: bsa.Surface, declined: []const u8 } {
     const st = tol / pk.scale;
     if (whole) |reversed| {
         if (rv.kind == .torus and loops.len == 2) if (try xtTubeRange(rv, pk, st, loops, coedges, edges, evals, reversed)) |tr| {
@@ -2722,12 +2736,20 @@ fn xtRevolveFace(a: Allocator, rv: XtRevolve, pk: bsa.Place, tol: f64, loops: []
     var params: std.ArrayList(f64) = .empty;
     for (loops) |lp| for (coedges[lp.first..lp.end]) |c| {
         const e = edges[c.edge];
+        var ends: [2]f64 = .{ 0, 0 };
+        for (&ends, [2]f64{ e.t[0], e.t[1] }) |*w, t| {
+            const d = sub3(scale3(add3((try evals[c.edge].at(t))[0], pk.offset), 1 / pk.scale), rv.p);
+            const z = dot3(d, rv.axis);
+            const o = rv.off(len3(sub3(d, scale3(rv.axis, z))), z);
+            if (o > st and o * pk.scale <= end_gaps[c.edge]) w.* = o;
+        }
         for (0..65) |i| {
-            const q = (try evals[c.edge].at(e.t[0] + (e.t[1] - e.t[0]) * @as(f64, @floatFromInt(i)) / 64))[0];
+            const f = @as(f64, @floatFromInt(i)) / 64;
+            const q = (try evals[c.edge].at(e.t[0] + (e.t[1] - e.t[0]) * f))[0];
             const d = sub3(scale3(add3(q, pk.offset), 1 / pk.scale), rv.p);
             const z = dot3(d, rv.axis);
             const rho = len3(sub3(d, scale3(rv.axis, z)));
-            if (rv.off(rho, z) > st) return .{ .declined = try std.fmt.allocPrint(a, "{s}_edges", .{@tagName(rv.kind)}) };
+            if (rv.off(rho, z) > st + ends[0] * (1 - f) + ends[1] * f) return .{ .declined = try std.fmt.allocPrint(a, "{s}_edges", .{@tagName(rv.kind)}) };
             if (rho > st) try angles.append(a, std.math.atan2(dot3(d, rv.y), dot3(d, rv.x)));
             try params.append(a, rv.param(rho, z));
         }
@@ -3070,7 +3092,7 @@ fn xtRingsIn(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, order: []cons
         const why: ?[]const u8 = if (sn.t == xt_t.cylinder)
             try xtRingCylinder(a, x, sn, pk, tol, fins.items, loops, reversed, points, &got, &rings)
         else if (rv) |q|
-            try xtRingRevolve(a, x, q, pk, tol, fins.items, loops, pole, other, reversed, points, &got, &rings)
+            try xtRingRevolve(a, x, q, sn, pk, tol, fins.items, loops, pole, other, reversed, points, &got, &rings)
         else
             try xtRingBSurface(a, x, sn, si, pk, tol, fins.items, other, reversed, points, &got);
         // A ring that an earlier face holds keeps that face's vertex, so this face's start point
@@ -3258,7 +3280,10 @@ fn xtRingShared(a: XtRing, b: XtRing, tol: f64) !bool {
 /// A CONE face of one ring and one loop of edges, whose vertex `other` is given in
 /// export units, starts its ring at the angle of `other`, so the seam runs from the ring to that
 /// vertex. `other` lies above a low ring and below a high one.
-fn xtRingRevolve(a: Allocator, x: *const Xt, rv: XtRevolve, pk: bsa.Place, tol: f64, fins: []const u32, loops: usize, pole_loop: ?[3]f64, other: ?[3]f64, reversed: bool, points: *std.ArrayList([3]f64), got: *[2]XtRing, held: *const std.AutoHashMapUnmanaged(u32, XtRing)) !?[]const u8 {
+///
+/// A ring EDGE of a CONE with no curve is the circle that its fin's SP_CURVE on the CONE's
+/// surface `sn` traces (`xtSpRing`), and that fin runs counterclockwise as `xtSpRing` reads it.
+fn xtRingRevolve(a: Allocator, x: *const Xt, rv: XtRevolve, sn: Xt.Node, pk: bsa.Place, tol: f64, fins: []const u32, loops: usize, pole_loop: ?[3]f64, other: ?[3]f64, reversed: bool, points: *std.ArrayList([3]f64), got: *[2]XtRing, held: *const std.AutoHashMapUnmanaged(u32, XtRing)) !?[]const u8 {
     const kind = try std.fmt.allocPrint(a, "ring_{s}", .{@tagName(rv.kind)});
     const sphere_cap = rv.kind == .sphere and loops == 1 and fins.len == 1 and pole_loop == null;
     const beside: ?[3]f64 = if (rv.kind == .cone and loops == 2 and fins.len == 1 and pole_loop == null) if (other) |o| scale3(add3(o, pk.offset), 1 / pk.scale) else null else null;
@@ -3273,7 +3298,10 @@ fn xtRingRevolve(a: Allocator, x: *const Xt, rv: XtRevolve, pk: bsa.Place, tol: 
     var ss: [2]f64 = undefined;
     var ccw: [2]bool = undefined;
     var qs: [2][3]f64 = undefined;
-    var cs: [2]Xt.Node = undefined;
+    // A null curve is the circle about the axis at height hs[i], of radius rs[i].
+    var cs: [2]?Xt.Node = undefined;
+    var hs: [2]f64 = undefined;
+    var rs: [2]f64 = undefined;
     var a0: f64 = 0;
     if (beside) |o| {
         const d = sub3(o, rv.p);
@@ -3288,7 +3316,17 @@ fn xtRingRevolve(a: Allocator, x: *const Xt, rv: XtRevolve, pk: bsa.Place, tol: 
     for (fins, 0..) |f0, i| {
         const fin = x.get(f0, xt_t.fin).?;
         const e = x.get(try x.ptrField(fin, xt_f.fin_edge), xt_t.edge) orelse return error.XtBad;
-        const c = x.nodes.get(try x.ptrField(e, xt_f.edge_curve)) orelse return kind;
+        const c = x.nodes.get(try x.ptrField(e, xt_f.edge_curve)) orelse {
+            if (rv.kind != .cone) return kind;
+            const sp = (try xtSpRing(a, x, fin, sn, rv.p, rv.axis, st)) orelse return kind;
+            hs[i] = sp.h;
+            rs[i] = rv.r + rv.slope * sp.h;
+            ss[i] = rv.param(rs[i], sp.h);
+            ccw[i] = sp.ccw;
+            qs[i] = add3(add3(rv.p, scale3(rv.axis, sp.h)), scale3(add3(scale3(rv.x, @cos(a0)), scale3(rv.y, @sin(a0))), rs[i]));
+            cs[i] = null;
+            continue;
+        };
         if (c.t != xt_t.circle) return kind;
         const d = sub3(try x.vecField(c, xt_f.conic_centre), rv.p);
         const n = unit3(try x.vecField(c, xt_f.conic_normal));
@@ -3316,7 +3354,8 @@ fn xtRingRevolve(a: Allocator, x: *const Xt, rv: XtRevolve, pk: bsa.Place, tol: 
         if (rv.kind != .torus and (ss[0] < rv.param(0, z)) != low) return "ring_sense";
     }
     for (fins, cs[0..fins.len], qs[0..fins.len], 0..) |f0, c, q, i| {
-        const bc = xtConicArc(a, x, c, q, q, true, dot3(try x.vecField(c, xt_f.conic_normal), rv.axis) < 0) catch |err| {
+        const arc = if (c) |kc| xtConicArc(a, x, kc, q, q, true, dot3(try x.vecField(kc, xt_f.conic_normal), rv.axis) < 0) else conicArc(a, add3(rv.p, scale3(rv.axis, hs[i])), rv.axis, unit3(sub3(q, add3(rv.p, scale3(rv.axis, hs[i])))), rs[i], rs[i], q, q, true);
+        const bc = arc catch |err| {
             if (err == error.OutOfMemory) return err;
             return try std.fmt.allocPrint(a, "circle_{s}", .{bsa.reason(err)});
         };
@@ -3385,11 +3424,17 @@ fn xtRingTube(a: Allocator, x: *const Xt, rv: XtRevolve, pk: bsa.Place, tol: f64
     return null;
 }
 
-/// The height along `ax` from `p` of the ring that the SP_CURVE of `fin` traces on the
-/// cylinder `sn`. Null when the fin has no SP_CURVE on `sn`, when the height of one of 17
-/// points of the curve differs from the first by more than `st`, or when its ends are more
-/// than `st` apart.
-fn xtSpRingHeight(a: Allocator, x: *const Xt, fin: Xt.Node, sn: Xt.Node, p: [3]f64, ax: [3]f64, st: f64) !?f64 {
+/// A ring that the SP_CURVE of `fin` traces on the surface `sn`: its height `h` along `ax`
+/// from `p`, and whether the fin runs counterclockwise about `ax`.
+const XtSpRing = struct { h: f64, ccw: bool };
+
+/// The ring that the SP_CURVE of `fin` traces on the CYLINDER or CONE `sn` about the axis `ax`
+/// through `p`. The curve runs over its TRIMMED_CURVE parameters, or over its whole domain when
+/// they give no range: plugin.combined.01 holds rings with parameters (0, -1) on a curve over
+/// [0, 1]. The fin runs along the curve, or against it when the SP_CURVE's sense is '-'.
+/// Null when the fin has no SP_CURVE on `sn`, when the height of one of 17 points of the curve
+/// differs from the first by more than `st`, or when its ends are more than `st` apart.
+fn xtSpRing(a: Allocator, x: *const Xt, fin: Xt.Node, sn: Xt.Node, p: [3]f64, ax: [3]f64, st: f64) !?XtSpRing {
     const tc = x.get(try x.ptrField(fin, xt_f.fin_curve), xt_t.trimmed_curve) orelse return null;
     const spn = x.get(try x.ptrField(tc, xt_f.trimmed_basis), xt_b.sp_curve) orelse return null;
     const sf = x.nodes.get(try x.ptrField(spn, xt_b.sp_surface)) orelse return null;
@@ -3400,10 +3445,13 @@ fn xtSpRingHeight(a: Allocator, x: *const Xt, fin: Xt.Node, sn: Xt.Node, p: [3]f
         return null;
     };
     const xs = (try xtSurf(a, x, sn)).?;
-    const ta = try x.realField(tc, xt_f.trimmed_parm_1);
-    const tb = try x.realField(tc, xt_f.trimmed_parm_2);
+    const t1 = try x.realField(tc, xt_f.trimmed_parm_1);
+    const t2 = try x.realField(tc, xt_f.trimmed_parm_2);
+    const ta = if (t2 > t1) t1 else pc.domain()[0];
+    const tb = if (t2 > t1) t2 else pc.domain()[1];
     var h0: f64 = undefined;
     var q0: [3]f64 = undefined;
+    var q1: [3]f64 = undefined;
     for (0..17) |j| {
         const uv = pc.eval(ta + (tb - ta) * @as(f64, @floatFromInt(j)) / 16) catch return null;
         const q = sub3(try xs.at(uv[0], uv[1]), p);
@@ -3412,11 +3460,13 @@ fn xtSpRingHeight(a: Allocator, x: *const Xt, fin: Xt.Node, sn: Xt.Node, p: [3]f
             h0 = h;
             q0 = q;
         }
+        if (j == 1) q1 = q;
         if (@abs(h - h0) > st) return null;
     }
     const end = pc.eval(tb) catch return null;
     if (dist3(sub3(try xs.at(end[0], end[1]), p), q0) > st) return null;
-    return h0;
+    const turn = dot3(cross3(q0, q1), ax) > 0;
+    return .{ .h = h0, .ccw = turn == (try x.charField(spn, xt_f.geom_sense) == '+') };
 }
 
 /// `xtRings` for the ring fins `fins` of a CYLINDER face with `loops` loops. Each ring starts on
@@ -3447,7 +3497,7 @@ fn xtRingCylinder(a: Allocator, x: *const Xt, sn: Xt.Node, pk: bsa.Place, tol: f
         const fin = x.get(f0, xt_t.fin).?;
         const e = x.get(try x.ptrField(fin, xt_f.fin_edge), xt_t.edge) orelse return error.XtBad;
         const c = x.nodes.get(try x.ptrField(e, xt_f.edge_curve)) orelse {
-            hs[i] = (try xtSpRingHeight(a, x, fin, sn, p, ax, st)) orelse return "ring_cylinder";
+            hs[i] = ((try xtSpRing(a, x, fin, sn, p, ax, st)) orelse return "ring_cylinder").h;
             span[i] = .{ hs[i], hs[i] };
             qs[i] = add3(add3(p, scale3(ax, hs[i])), scale3(xa, r));
             cs[i] = null;
@@ -3976,6 +4026,8 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
     var evals: std.ArrayList(EdgeEval) = .empty;
     // The distance of each edge curve from its faces beyond the fit.
     var gaps: std.ArrayList(f64) = .empty;
+    // How far each edge's ends may lie off its faces: `xtEdgeGapTol`.
+    var end_gaps: std.ArrayList(f64) = .empty;
     var edge_of: std.AutoHashMapUnmanaged(u32, usize) = .empty;
     var out_faces: std.ArrayList(SabBody.Face) = .empty;
     var loops: std.ArrayList(SabBody.Loop) = .empty;
@@ -4098,6 +4150,7 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
                         try edges.append(a, ring.edge);
                         try evals.append(a, ring.ev);
                         try gaps.append(a, 0);
+                        try end_gaps.append(a, 0);
                         break :blk edges.items.len - 1;
                     }
                     const v = [2]usize{ try vertexAt(x, place, k, a, &vertex, &points, va), try vertexAt(x, place, k, a, &vertex, &points, vb) };
@@ -4116,13 +4169,14 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
                     var ed = SabBody.Bedge{ .v = v, .t = undefined, .coedge = 0, .curve = undefined };
                     var ev: EdgeEval = undefined;
                     var gap: f64 = 0;
+                    // How far the edge's ends may lie off its faces.
+                    const end_gap = xtEdgeGapTol(try x.realField(e, xt_f.edge_tolerance), pk.scale, k);
                     if (curveless) edge: {
                         // A document holds edges between a CYLINDER and a B_SURFACE whose CYLINDER
                         // SP_CURVE lies 0.055 mm from the B_SURFACE. The B_SURFACE SP_CURVE lies on both.
                         // solid.shell.surface joins each OFFSET_SURF face to a B_SURFACE 0.017 mm
                         // away, at EDGEs with a tolerance of 0.05 mm.
-                        const etol = try x.realField(e, xt_f.edge_tolerance);
-                        const gap_tol = xtEdgeGapTol(etol, pk.scale, k);
+                        const gap_tol = end_gap;
                         var got = try xtCurvelessEdge(a, x, f0, pk, pa, pb, tol, sab_fit_tol * k, gap_tol, false, &offsets);
                         if (got == .declined and std.mem.eql(u8, got.declined, "sp_curve_gap")) got = try xtCurvelessEdge(a, x, f0, pk, pa, pb, tol, sab_fit_tol * k, gap_tol, true, &offsets);
                         const cf = switch (got) {
@@ -4159,7 +4213,8 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
                             q.* = pk.apply(hv);
                         }
                         const reach = 2 * @max(0, try x.realField(ch, xt_b.chart_chordal_error)) * pk.scale + tol;
-                        const h = switch (try fitIntersection(a, fs[0], fs[1], chart, pa, pb, reach, sab_fit_tol * k)) {
+                        var end_off: f64 = 0;
+                        const h = switch (try fitIntersection(a, fs[0], fs[1], chart, pa, pb, reach, sab_fit_tol * k, end_gap, &end_off)) {
                             .declined => |d| return .{ .declined = d },
                             .fit => |h| h,
                         };
@@ -4170,8 +4225,10 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
                         ed.curve = .{ .spline = .{ .degree = 3, .knots = bsp.knots, .points = bsp.points, .weights = ws, .face = std.math.maxInt(usize), .fitol = fitol } };
                         ed.t = .{ 0, h.t.items[h.t.items.len - 1] };
                         ev = .{ .fit = h };
-                        // fitIntersection checks each segment at three points only.
-                        gap = sab_fit_tol * k;
+                        // fitIntersection checks each segment at three points only. A vertex end
+                        // off the faces by more than `tol` moves the curve off them by the measured
+                        // fitol. fitGap's floor, sab_fitol, does not widen the gap of other edges.
+                        gap = if (end_off > tol) @max(sab_fit_tol * k, fitol) else sab_fit_tol * k;
                     } else if (c.t == xt_t.line) {
                         const lp0 = scale3(place.apply(try x.vecField(c, xt_f.line_pvec)), k);
                         var d = try x.vecField(c, xt_f.line_direction);
@@ -4179,7 +4236,7 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
                         // A vertex may lie off the line by the edge's gap tolerance, as for an edge
                         // with no curve: plugin.combined.01 and .02 hold LINE edges whose vertices lie
                         // 4.5e-3 to 5.2e-3 mm off the line, with no edge tolerance set.
-                        const line_tol = @max(tol, xtEdgeGapTol(try x.realField(e, xt_f.edge_tolerance), pk.scale, k));
+                        const line_tol = @max(tol, end_gap);
                         for ([2][3]f64{ pa, pb }) |q| {
                             const r = sub3(q, lp0);
                             if (len3(sub3(r, scale3(d, dot3(r, d)))) > line_tol) return .{ .declined = "edge_ends" };
@@ -4239,6 +4296,7 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
                     try edges.append(a, ed);
                     try evals.append(a, ev);
                     try gaps.append(a, gap);
+                    try end_gaps.append(a, end_gap);
                     break :blk edges.items.len - 1;
                 };
                 const ed = &edges.items[ek];
@@ -4318,7 +4376,7 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
                 var q = try rv.patch(a, 0, 2 * std.math.pi, -std.math.pi, std.math.pi);
                 q.closed_v = false;
                 break :hb q;
-            } else if (loopless_sphere) try rv.patch(a, 0, 2 * std.math.pi, -std.math.pi / 2.0, std.math.pi / 2.0) else switch (try xtRevolveFace(a, rv, pk, tol, loops.items[f.loops[0]..], coedges.items, edges.items, evals.items, if (whole) f.reversed else null, pole, ring)) {
+            } else if (loopless_sphere) try rv.patch(a, 0, 2 * std.math.pi, -std.math.pi / 2.0, std.math.pi / 2.0) else switch (try xtRevolveFace(a, rv, pk, tol, loops.items[f.loops[0]..], coedges.items, edges.items, evals.items, end_gaps.items, if (whole) f.reversed else null, pole, ring)) {
                 .surface => |q| q,
                 .declined => |d| return .{ .declined = d },
             };
@@ -4346,6 +4404,7 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
             try edges.append(a, sm.edge);
             try evals.append(a, sm.ev);
             try gaps.append(a, 0);
+            try end_gaps.append(a, 0);
         }
         try out_faces.append(a, f);
     }
@@ -4652,10 +4711,10 @@ fn xtSeamEdge(a: Allocator, bs: bsa.Surface, pk: bsa.Place, fi: usize, face_loop
 /// scaled by `k`. Returns null when the result or its XT body is unreadable. `bsurfAssoc`
 /// gives each EDGE its section 13 record once per owner. When it fails, every B-surface face
 /// refuses with its error. `bsurfAssocFace` checks the loops within `curved_tol`. The mesh
-/// lies within `bsurf_mesh_tol` of the surface, by the bound that `Mesh.bound` names. `left`
+/// lies within `tol` mm of the surface, by the bound that `Mesh.bound` names. `left`
 /// holds the document point budget. Each mesh takes its point count from it. `first` stops
 /// after the first face that meshes, for a caller that only asks whether one does.
-pub fn readBSurfaces(gpa: Allocator, stream: []const u8, tree: *const Tree, off: usize, k: f64, left: *usize, first: bool) !?BSurfRead {
+pub fn readBSurfaces(gpa: Allocator, stream: []const u8, tree: *const Tree, off: usize, k: f64, tol: f64, left: *usize, first: bool) !?BSurfRead {
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
     const a = arena_state.allocator();
@@ -4684,7 +4743,7 @@ pub fn readBSurfaces(gpa: Allocator, stream: []const u8, tree: *const Tree, off:
         try out.faces.append(gpa, .{ .face = ni });
         const f = &out.faces.items[out.faces.items.len - 1];
         const limit, const budget = bsurfLimit(owner_left, left.*);
-        const got: anyerror!void = if (assoc) |*b| bsurfAssocFace(gpa, a, &x, place, b, face, sn, k, limit, f) else assoc_err.?;
+        const got: anyerror!void = if (assoc) |*b| bsurfAssocFace(gpa, a, &x, place, b, face, sn, k, tol, limit, f) else assoc_err.?;
         got catch |e| {
             if (e == error.OutOfMemory) return e;
             if (e == error.ToleranceNotReached or e == error.TooManyPoints) {
@@ -4824,7 +4883,7 @@ fn bsurfAssoc(gpa: Allocator, a: Allocator, x: *const Xt, place: bsa.Place, wire
 /// vertices. `Body.face` gives the loops or the first refusal in walk order. A face with one
 /// INTERSECTION cut PLANE goes to `planeTrim`. A face with two or more refuses as
 /// `cut_planes`. `faceDomainIn` and `meshDomain` follow.
-fn bsurfAssocFace(gpa: Allocator, a: Allocator, x: *const Xt, place: bsa.Place, assoc: *const BSurfAssoc, face: Xt.Node, sn: Xt.Node, k: f64, limit: usize, f: *BSurfFace) !void {
+fn bsurfAssocFace(gpa: Allocator, a: Allocator, x: *const Xt, place: bsa.Place, assoc: *const BSurfAssoc, face: Xt.Node, sn: Xt.Node, k: f64, tol: f64, limit: usize, f: *BSurfFace) !void {
     const ns = x.get(try x.ptrField(sn, xt_b.nurbs), xt_b.nurbs_surf) orelse return error.XtBad;
     const s = try bsa.Surface.init(a, try xtSurfaceFields(a, x, ns));
     var loops: std.ArrayList([]const b_assoc.Fin) = .empty;
@@ -4876,7 +4935,7 @@ fn bsurfAssocFace(gpa: Allocator, a: Allocator, x: *const Xt, place: bsa.Place, 
     var why: bsa.Refusal = .{};
     const d = try bsa.faceDomainIn(gpa, s, place, pl, cut, curved_tol, &why);
     const flip = (try x.charField(face, xt_f.face_sense) == '-') != (try x.charField(sn, xt_b.sense) == '-');
-    const m = try s.meshDomain(gpa, place, d, .{ .tol = bsurf_mesh_tol, .flip = flip, .max_points = limit });
+    const m = try s.meshDomain(gpa, place, d, .{ .tol = tol, .flip = flip, .max_points = limit });
     for (m.pts) |*p| for (p) |*c| {
         c.* *= k;
     };
@@ -4890,6 +4949,11 @@ pub const polyface_max = 32767;
 /// indices may have, for `mesh.polyface` to split the face into polyface triangles. A td40
 /// with a face beyond it, or with more than `polyface_max` vertices or faces, is a MESH.
 pub const mesh_polyface_tol = 0.01;
+
+/// The tolerance in mm of the B-surface, NURBS and XT face meshes with `--vw-acis=0`, where
+/// Vectorworks writes such faces as 3DFACEs that sag 0.04 to 0.1 mm. The default and match
+/// exports keep `bsurf_mesh_tol` and `mesh_polyface_tol`.
+pub const acis_off_face_tol = 0.1;
 
 /// Write triangles `tris` over `pts` as polyface mesh POLYLINEs of at most `polyface_max`
 /// vertices and faces each. Returns the POLYLINE count. With `ctx.acis` false it writes one
@@ -8901,7 +8965,7 @@ test "fitIntersection: a tilted plane across a cylinder fits an arc of the ellip
         const th = std.math.pi / 2.0 * @as(f64, @floatFromInt(i)) / 8;
         c.* = .{ 10 * @cos(th), 10 * @sin(th), 5 - 3 * @cos(th) };
     }
-    const h = (try fitIntersection(a, plane, cyl, &chart, chart[0], chart[8], 1e-3, sab_fit_tol)).fit;
+    const h = (try fitIntersection(a, plane, cyl, &chart, chart[0], chart[8], 1e-3, sab_fit_tol, 0, null)).fit;
     try std.testing.expectEqual(chart[0], h.p.items[0]);
     try std.testing.expectEqual(chart[8], h.p.items[h.p.items.len - 1]);
     for (0..h.t.items.len - 1) |i| for (0..33) |j| {
@@ -8909,6 +8973,64 @@ test "fitIntersection: a tilted plane across a cylinder fits an arc of the ellip
         try std.testing.expect(@abs(dot3(sub3(q, .{ 0, 0, 5 }), n)) < sab_fit_tol);
         try std.testing.expect(@abs(@sqrt(q[0] * q[0] + q[1] * q[1]) - 10) < sab_fit_tol);
     };
+}
+
+test "xtRevolveFace: an edge end off the cone by less than its end gap passes, the end's offset fading along the edge" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The cone of radius 10 + z about z, between two of its lines at angles 0 and 90 degrees.
+    const rv = XtRevolve{ .kind = .cone, .p = .{ 0, 0, 0 }, .axis = .{ 0, 0, 1 }, .x = .{ 1, 0, 0 }, .y = .{ 0, 1, 0 }, .r = 10, .slope = 1 };
+    const pk = bsa.Place{ .scale = 1, .offset = .{ 0, 0, 0 } };
+    // The second line ends 3e-3 off the cone, as plugin.combined.01's vertices do.
+    const ends = [2][2][3]f64{ .{ .{ 10, 0, 0 }, .{ 13, 0, 3 } }, .{ .{ 0, 13 + 3e-3, 3 }, .{ 0, 10, 0 } } };
+    var edges: [2]SabBody.Bedge = undefined;
+    var evals: [2]EdgeEval = undefined;
+    for (&edges, &evals, ends) |*e, *ev, q| {
+        const d = unit3(sub3(q[1], q[0]));
+        e.* = .{ .v = .{ 0, 1 }, .t = .{ 0, dist3(q[0], q[1]) }, .coedge = 0, .curve = .{ .line = .{ .p = q[0], .d = d } } };
+        ev.* = .{ .line = .{ .p = q[0], .d = d } };
+    }
+    const coedges = [_]SabBody.Coedge{ .{ .partner = null, .edge = 0, .reversed = false, .loop = 0 }, .{ .partner = null, .edge = 1, .reversed = false, .loop = 0 } };
+    const loops = [_]SabBody.Loop{.{ .face = 0, .first = 0, .end = 2 }};
+    const got = try xtRevolveFace(a, rv, pk, sab_fit_tol, &loops, &coedges, &edges, &evals, &.{ 0, 0 }, null, null, null);
+    try std.testing.expectEqualStrings("cone_edges", got.declined);
+    try std.testing.expect(try xtRevolveFace(a, rv, pk, sab_fit_tol, &loops, &coedges, &edges, &evals, &.{ 0.01, 0.01 }, null, null, null) == .surface);
+    // An end gap below the offset keeps the decline.
+    try std.testing.expectEqualStrings("cone_edges", (try xtRevolveFace(a, rv, pk, sab_fit_tol, &loops, &coedges, &edges, &evals, &.{ 1e-3, 1e-3 }, null, null, null)).declined);
+}
+
+test "fitIntersection: a vertex off the curve where a plane meets a cone ends its fit within end_gap" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A hex nut's flat y = 5 across its chamfer cone, radius 10 + z about z: a hyperbola.
+    const plane = FitSurface{ .plane = .{ .p = .{ 0, 5, 0 }, .n = .{ 0, 1, 0 } } };
+    const cone = FitSurface{ .revolve = .{ .kind = .cone, .p = .{ 0, 0, 0 }, .axis = .{ 0, 0, 1 }, .x = .{ 1, 0, 0 }, .y = .{ 0, 1, 0 }, .r = 10, .slope = 1 } };
+    var chart: [9][3]f64 = undefined;
+    for (&chart, 0..) |*c, i| {
+        const z = 3 * @as(f64, @floatFromInt(i)) / 8;
+        c.* = .{ @sqrt((10 + z) * (10 + z) - 25), 5, z };
+    }
+    // The end vertex lies 3e-3 off the plane and off the cone, as plugin.combined.01's do.
+    const out = unit3(.{ chart[8][0], chart[8][1], -(10 + chart[8][2]) });
+    const pb = add3(chart[8], add3(.{ 0, 3e-3, 0 }, scale3(out, 3e-3)));
+    // No node reaches the vertex, within no end gap or one smaller than its offset.
+    for ([_]f64{ 0, 2e-3 }) |g|
+        try std.testing.expectEqualStrings("fit_nodes", (try fitIntersection(a, plane, cone, &chart, chart[0], pb, 0.02, sab_fit_tol, g, null)).declined);
+    var end_off: f64 = 0;
+    const h = switch (try fitIntersection(a, plane, cone, &chart, chart[0], pb, 0.02, sab_fit_tol, 0.01, &end_off)) {
+        .fit => |f| f,
+        .declined => return error.TestUnexpectedResult,
+    };
+    // readXtShell widens the edge's pcurve gap only for an end this far off: 3e-3 off the
+    // plane, a little more off the cone.
+    try std.testing.expect(end_off >= 3e-3 - 1e-12 and end_off < 5e-3);
+    try std.testing.expectEqual(chart[0], h.p.items[0]);
+    try std.testing.expectEqual(pb, h.p.items[h.p.items.len - 1]);
+    // The curve leaves the surfaces by about the vertex's offset: the fitol it is written with.
+    const g = (try fitGap(h, &.{ plane, cone })).?;
+    try std.testing.expect(g > 3e-3 and g < 0.01);
 }
 
 test "fitIntersection: two equal cylinders at right angles fit their curve from the vertex where they touch" {
@@ -8923,7 +9045,7 @@ test "fitIntersection: two equal cylinders at right angles fit their curve from 
         c.* = .{ 10 * @sin(th), 10 * @cos(th), 10 * @sin(th) };
     }
     for ([_][2]usize{ .{ 0, 8 }, .{ 8, 0 } }) |ends| {
-        const h = (try fitIntersection(a, c1, c2, &chart, chart[ends[0]], chart[ends[1]], 1e-3, sab_fit_tol)).fit;
+        const h = (try fitIntersection(a, c1, c2, &chart, chart[ends[0]], chart[ends[1]], 1e-3, sab_fit_tol, 0, null)).fit;
         try std.testing.expectEqual(chart[ends[0]], h.p.items[0]);
         try std.testing.expectEqual(chart[ends[1]], h.p.items[h.p.items.len - 1]);
         for (0..h.t.items.len - 1) |i| for (0..33) |j| {
@@ -8942,7 +9064,7 @@ test "fitIntersection: a plane that touches a cylinder along a line fits that li
     const cyl = FitSurface{ .cylinder = .{ .p = .{ 0, 0, 0 }, .axis = .{ 0, 0, 1 }, .r = 10 } };
     var chart: [5][3]f64 = undefined;
     for (&chart, 0..) |*c, i| c.* = .{ 10, 0, 2 * @as(f64, @floatFromInt(i)) };
-    const h = (try fitIntersection(a, plane, cyl, &chart, chart[0], chart[4], 1e-3, sab_fit_tol)).fit;
+    const h = (try fitIntersection(a, plane, cyl, &chart, chart[0], chart[4], 1e-3, sab_fit_tol, 0, null)).fit;
     try std.testing.expectEqual(chart[4], h.p.items[h.p.items.len - 1]);
     for (0..h.t.items.len - 1) |i| for (0..33) |j| {
         const q = h.at(i, @as(f64, @floatFromInt(j)) / 32)[0];

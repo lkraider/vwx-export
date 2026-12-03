@@ -43,10 +43,12 @@ fi
 mkdir -p "$dest"
 tarball=$dest/$name.$ext
 curl -fsSL --retry 3 -o "$tarball" "https://ziglang.org/download/$ZIG_VERSION/$name.$ext"
+# The archive is hashed from stdin: given a file name with a backslash, as under Windows' $RUNNER_TEMP,
+# sha256sum escapes the name and starts its line with '\'.
 if command -v sha256sum > /dev/null 2>&1; then
-    got=$(sha256sum "$tarball" | cut -d' ' -f1)
+    got=$(sha256sum < "$tarball" | cut -d' ' -f1)
 else
-    got=$(shasum -a 256 "$tarball" | cut -d' ' -f1)
+    got=$(shasum -a 256 < "$tarball" | cut -d' ' -f1)
 fi
 if [ "$got" != "$sum" ]; then
     echo "install-zig: $name.$ext has SHA-256 $got, not the pinned $sum" >&2

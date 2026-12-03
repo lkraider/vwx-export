@@ -192,14 +192,13 @@ A kind is the first two parts of the case name. The 2D column is profile `dxf.to
 | 34 | object | omitted | missing_topology | no_result; wire no_result | 12 | 4 | `plugin.combined.02` |
 | 38 | object | omitted | missing_topology | no_result; wire no_result | 16 | 3 | `plugin.combined.10` |
 | 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only chart_closed | 2 | 2 | `plugin.combined.04` |
-| 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only cone_edges | 1 | 1 | `plugin.combined.01` |
 | 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only edge_ends | 1 | 1 | `plugin.combined.02` |
 | 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only fit_nodes | 3 | 2 | `plugin.combined.02` |
 | 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only fit_normal | 1 | 1 | `plugin.combined.05a` |
 | 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only intersection_edge | 1 | 1 | `solid.cylinder.subtract_sphere` |
 | 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only lump_ring | 1 | 1 | `plugin.combined.01` |
 | 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only pcurve_foot | 1 | 1 | `plugin.combined.05a` |
-| 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only ring_cone | 6 | 2 | `plugin.combined.01` |
+| 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only ring_cone | 2 | 1 | `plugin.combined.04` |
 | 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only ring_cylinder | 4 | 3 | `plugin.combined.03` |
 | 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only ring_edge | 1 | 1 | `plugin.combined.12` |
 | 84 | object | fallback | missing_decoder | curved_wire; spline_solid declined: wire_only ring_cylinder | 1 | 1 | `plugin.combined.10` |
@@ -638,7 +637,7 @@ an object that no design layer places. Each row gives the source offset, the nod
 | `nurbs.loft.closed` | `dxf.top-plan` | `same` | every column equal |
 | `nurbs.loft.closed` | `dxf.visible-only` | `same` | every column equal |
 | `nurbs.surface.rational` | `dxf.all-content` | `same` | only the DXF header's extent box differs (no drawn object sets that edge) |
-| `nurbs.surface.rational` | `dxf.all-content.acis-off` | `same` | the same surface as 3D faces, meshed finer (8,192 faces where Vectorworks writes 128): every vertex of Vectorworks' mesh lies on vwx-export's within 0.0001 mm (measured) |
+| `nurbs.surface.rational` | `dxf.all-content.acis-off` | `same` | the same surface as 3D faces, meshed finer (512 faces where Vectorworks writes 128): every vertex of Vectorworks' mesh lies on vwx-export's within 0.0001 mm (measured) |
 | `nurbs.surface.rational` | `dxf.all-content.design-layers` | `same` | only the DXF header's extent box differs (no drawn object sets that edge) |
 | `nurbs.surface.rational` | `dxf.top-plan` | `same` | only the DXF header's extent box differs (no drawn object sets that edge) |
 | `nurbs.surface.rational` | `dxf.visible-only` | `same` | only the DXF header's extent box differs (no drawn object sets that edge) |
@@ -785,17 +784,17 @@ an object that no design layer places. Each row gives the source offset, the nod
 | `solid.cone.asym` | `dxf.top-plan` | `same` | every column equal |
 | `solid.cone.asym` | `dxf.visible-only` | `same` | every column equal |
 | `solid.csg.add` | `dxf.all-content` | `same` | the same planes and sphere; edges within 0.0041 mm (Vectorworks places the sphere's seam elsewhere, so it has one edge and one vertex more) (measured) |
-| `solid.csg.add` | `dxf.all-content.acis-off` | `same` | the same solid as 3D faces, meshed finer (11,767 faces where Vectorworks writes 364): 277 of Vectorworks' 303 vertices lie on vwx-export's mesh within 0.01 mm, and the other 26 lie up to 0.094 mm off it, inside the sphere: the chord sag of Vectorworks' own facets. vwx-export writes no edge beside the faces (measured) |
+| `solid.csg.add` | `dxf.all-content.acis-off` | `same` | the same solid as 3D faces, meshed finer (873 faces where Vectorworks writes 364): all 303 of Vectorworks' vertices lie within 0.091 mm of vwx-export's mesh, inside the 0.1 mm both meshes keep to the sphere (Vectorworks' own facets sag 0.04 to 0.1 mm). vwx-export writes no edge beside the faces (measured) |
 | `solid.csg.add` | `dxf.all-content.design-layers` | `same` | the same planes and sphere; edges within 0.0041 mm (Vectorworks places the sphere's seam elsewhere, so it has one edge and one vertex more) (measured) |
 | `solid.csg.add` | `dxf.top-plan` | `same` | the same planes and sphere; edges within 0.0041 mm (Vectorworks places the sphere's seam elsewhere, so it has one edge and one vertex more) (measured) |
 | `solid.csg.add` | `dxf.visible-only` | `same` | the same planes and sphere; edges within 0.0041 mm (Vectorworks places the sphere's seam elsewhere, so it has one edge and one vertex more) (measured) |
 | `solid.csg.intersect` | `dxf.all-content` | `theirs` | the same faces; Vectorworks' intersection edge lies 0.044 mm off its own plane and sphere, vwx-export's lies on both (edges 0.057 mm apart) (measured) |
-| `solid.csg.intersect` | `dxf.all-content.acis-off` | `same` | the same solid as 3D faces, meshed finer (8,933 faces where Vectorworks writes 506): 423 of Vectorworks' 426 vertices lie on vwx-export's mesh within 0.01 mm, and the other 3 lie up to 0.029 mm off it, inside the sphere: the chord sag of Vectorworks' own facets. vwx-export writes no edge beside the faces (measured) |
+| `solid.csg.intersect` | `dxf.all-content.acis-off` | `same` | the same solid as 3D faces, meshed finer (693 faces where Vectorworks writes 506): all 426 of Vectorworks' vertices lie within 0.053 mm of vwx-export's mesh, inside the 0.1 mm both meshes keep to the sphere (Vectorworks' own facets sag 0.04 to 0.1 mm). vwx-export writes no edge beside the faces (measured) |
 | `solid.csg.intersect` | `dxf.all-content.design-layers` | `theirs` | the same faces; Vectorworks' intersection edge lies 0.044 mm off its own plane and sphere, vwx-export's lies on both (edges 0.057 mm apart) (measured) |
 | `solid.csg.intersect` | `dxf.top-plan` | `theirs` | the same faces; Vectorworks' intersection edge lies 0.044 mm off its own plane and sphere, vwx-export's lies on both (edges 0.057 mm apart) (measured) |
 | `solid.csg.intersect` | `dxf.visible-only` | `theirs` | the same faces; Vectorworks' intersection edge lies 0.044 mm off its own plane and sphere, vwx-export's lies on both (edges 0.057 mm apart) (measured) |
 | `solid.csg.subtract` | `dxf.all-content` | `same` | the same planes and sphere; edges within 0.0041 mm (Vectorworks places the sphere's seam elsewhere, so it has one edge and one vertex more) (measured) |
-| `solid.csg.subtract` | `dxf.all-content.acis-off` | `same` | the same solid as 3D faces, meshed finer (8,945 faces where Vectorworks writes 258): 175 of Vectorworks' 202 vertices lie on vwx-export's mesh within 0.01 mm, and the other 27 lie up to 0.090 mm off it, inside the sphere: the chord sag of Vectorworks' own facets. vwx-export writes no edge beside the faces (measured) |
+| `solid.csg.subtract` | `dxf.all-content.acis-off` | `same` | the same solid as 3D faces, meshed finer (705 faces where Vectorworks writes 258): all 202 of Vectorworks' vertices lie within 0.090 mm of vwx-export's mesh, inside the 0.1 mm both meshes keep to the sphere (Vectorworks' own facets sag 0.04 to 0.1 mm). vwx-export writes no edge beside the faces (measured) |
 | `solid.csg.subtract` | `dxf.all-content.design-layers` | `same` | the same planes and sphere; edges within 0.0041 mm (Vectorworks places the sphere's seam elsewhere, so it has one edge and one vertex more) (measured) |
 | `solid.csg.subtract` | `dxf.top-plan` | `same` | the same planes and sphere; edges within 0.0041 mm (Vectorworks places the sphere's seam elsewhere, so it has one edge and one vertex more) (measured) |
 | `solid.csg.subtract` | `dxf.visible-only` | `same` | the same planes and sphere; edges within 0.0041 mm (Vectorworks places the sphere's seam elsewhere, so it has one edge and one vertex more) (measured) |
@@ -804,7 +803,7 @@ an object that no design layer places. Each row gives the source offset, the nod
 | `solid.extrude.circle` | `dxf.all-content` | `same` | every column equal |
 | `solid.extrude.circle` | `dxf.all-content.acis-off` | `same` | the same solid as 3D faces: both caps are the same 32-sided polygon with the same vertices, triangulated another way, and the sides are equal. Vectorworks adds 2 zero-area 3DFACE along the seam line, which are the 2 extra faces (measured) |
 | `solid.generic.from_csg` | `dxf.all-content` | `same` | the same planes and sphere; edges within 0.0041 mm (Vectorworks places the sphere's seam elsewhere, so it has one edge and one vertex more) (measured) |
-| `solid.generic.from_csg` | `dxf.all-content.acis-off` | `same` | the same solid as 3D faces, meshed finer (8,945 faces where Vectorworks writes 258): 175 of Vectorworks' 202 vertices lie on vwx-export's mesh within 0.01 mm, and the other 27 lie up to 0.090 mm off it, inside the sphere: the chord sag of Vectorworks' own facets. vwx-export writes no edge beside the faces (measured) |
+| `solid.generic.from_csg` | `dxf.all-content.acis-off` | `same` | the same solid as 3D faces, meshed finer (705 faces where Vectorworks writes 258): all 202 of Vectorworks' vertices lie within 0.090 mm of vwx-export's mesh, inside the 0.1 mm both meshes keep to the sphere (Vectorworks' own facets sag 0.04 to 0.1 mm). vwx-export writes no edge beside the faces (measured) |
 | `solid.generic.from_csg` | `dxf.all-content.design-layers` | `same` | the same planes and sphere; edges within 0.0041 mm (Vectorworks places the sphere's seam elsewhere, so it has one edge and one vertex more) (measured) |
 | `solid.generic.from_csg` | `dxf.top-plan` | `same` | the same planes and sphere; edges within 0.0041 mm (Vectorworks places the sphere's seam elsewhere, so it has one edge and one vertex more) (measured) |
 | `solid.generic.from_csg` | `dxf.visible-only` | `same` | the same planes and sphere; edges within 0.0041 mm (Vectorworks places the sphere's seam elsewhere, so it has one edge and one vertex more) (measured) |
@@ -814,7 +813,7 @@ an object that no design layer places. Each row gives the source offset, the nod
 | `solid.hemisphere.tilted` | `dxf.top-plan` | `same` | every column equal |
 | `solid.hemisphere.tilted` | `dxf.visible-only` | `same` | every column equal |
 | `solid.shell.dome` | `dxf.all-content` | `same` | every column equal |
-| `solid.shell.dome` | `dxf.all-content.acis-off` | `more` | the same surface as 3D faces, meshed finer, and vwx-export also writes its 22 edges as 3D polylines (measured) |
+| `solid.shell.dome` | `dxf.all-content.acis-off` | `more` | the same surface as 3D faces, and vwx-export also writes its 22 edges as 3D polylines (measured) |
 | `solid.shell.surface` | `dxf.all-content` | `same` | every column equal |
 | `solid.shell.surface` | `dxf.all-content.acis-off` | `more` | the same surface as 3D faces, meshed finer, and vwx-export also writes its 22 edges as 3D polylines (measured) |
 | `solid.shell.surface` | `dxf.all-content.design-layers` | `same` | every column equal |
@@ -826,11 +825,11 @@ an object that no design layer places. Each row gives the source offset, the nod
 | `solid.sphere.offset` | `dxf.top-plan` | `same` | every column equal |
 | `solid.sphere.offset` | `dxf.visible-only` | `same` | every column equal |
 | `solid.sphere.union_offset` | `dxf.all-content` | `theirs` | the same two spheres, centres and radii equal; Vectorworks' intersection edge lies 0.033 mm off its own spheres, vwx-export's lies on both (edges 0.035 mm apart). The boxes differ because the box is taken over the vertices, and the two files split that circular edge at different points (vwx-export 3 vertices, Vectorworks 4) (measured) |
-| `solid.sphere.union_offset` | `dxf.all-content.acis-off` | `same` | the same solid as 3D faces, meshed finer (20,288 faces where Vectorworks writes 1,057): 857 of Vectorworks' 906 vertices lie on vwx-export's mesh within 0.01 mm, and the other 49 lie up to 0.051 mm off it, where the two spheres meet: Vectorworks' vertices on that ring sit up to 0.028 mm off its own spheres, inside or outside, and its facets sag between them. vwx-export writes no edge beside the faces (measured) |
+| `solid.sphere.union_offset` | `dxf.all-content.acis-off` | `same` | the same solid as 3D faces, meshed finer (1,984 faces where Vectorworks writes 1,057): all 906 of Vectorworks' vertices lie within 0.055 mm of vwx-export's mesh, inside the 0.1 mm both meshes keep to the spheres (Vectorworks' own facets sag 0.04 to 0.1 mm). vwx-export writes no edge beside the faces (measured) |
 | `solid.sweep.circle` | `dxf.all-content` | `theirs` | the same solid, written as an exact spline 3DSOLID where Vectorworks writes 1664 3DFACE even with solids on: its one curved face is a spun surface (XT type 68), a circle turned about an axis as far from its centre as its radius, a horn torus. The solid's box, x 5.5..22.5, y -2.0..6.5, z -8.5..8.5, equals the box of Vectorworks' faces, and so does the header extent (measured) |
 | `solid.sweep.circle` | `dxf.all-content.acis-off` | `gap` | with the no-solids setting the solid is missing (Vectorworks writes 1664 3DFACE; vwx-export writes nothing): its one curved face is a spun surface (XT type 68), a circle turned about an axis as far from its centre as its radius, a horn torus, which vwx-export writes as a solid but does not mesh into faces (measured) |
 | `solid.tapered_extrude.circle` | `dxf.all-content` | `same` | the same three solids: every surface point lies within 0.0012 mm of the other file's, and the volumes agree to 1 part in 11,000. The cone's seam is on the opposite side of its axis, which moves its vertices 8.9 mm. Vectorworks' header extent reaches 6.971 mm beyond every entity it draws in y; in x the two headers are equal (measured) |
-| `solid.tapered_extrude.circle` | `dxf.all-content.acis-off` | `same` | the same solid as 3D faces, meshed finer (2,172 faces where Vectorworks writes 132): every vertex of Vectorworks' mesh lies on vwx-export's within 0.0035 mm (measured) |
+| `solid.tapered_extrude.circle` | `dxf.all-content.acis-off` | `same` | the same solid as 3D faces, meshed finer (556 faces where Vectorworks writes 132): every vertex of Vectorworks' mesh lies on vwx-export's within 0.020 mm (measured) |
 | `spatial.extrude.asym` | `dxf.all-content` | `same` | every column equal |
 | `spatial.extrude.asym` | `dxf.all-content.design-layers` | `same` | every column equal |
 | `spatial.extrude.asym` | `dxf.top-plan` | `same` | every column equal |

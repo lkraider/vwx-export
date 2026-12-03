@@ -2123,7 +2123,7 @@ fn budgetDetail(detail: []const u8) ?[]const u8 {
     var s = detail;
     if (!take(&s, "XT face ") or takeInt(&s) == null or !take(&s, ": the mesh within ")) return "the detail does not name the XT face and the mesh tolerance";
     const tol = std.fmt.parseFloat(f64, takeUntil(&s, " mm") orelse return "the detail names no tolerance in mm") catch return "the tolerance is not a number";
-    if (tol != mesh_tolerance_mm) return "the tolerance is not 0.01 mm";
+    if (tol != mesh_tolerance_mm) return "the tolerance is not the run's mesh tolerance";
     if (!take(&s, " mm needs more than ")) return "the detail names no grid point limit";
     const l1 = takeInt(&s) orelse return "the grid point limit is not an integer";
     if (!take(&s, " grid points. ")) return "the detail names no grid point limit";
@@ -2176,8 +2176,10 @@ const document_codes = [_][]const u8{"view_visibility_undecoded"};
 const class_reasons = [_][]const u8{ "class_record_short", "class_record_size_mismatch", "class_record_not_td94", "class_record_size_unmeasured", "class_visibility_value_unknown" };
 /// The reasons of a refused B-surface face. They are the two `bspline.zig` refusal categories.
 const refused_reasons = [_][]const u8{ "missing_decoder", "missing_topology" };
-/// The B-surface mesh tolerance in mm and the grid point budgets of src/placement.zig.
-const mesh_tolerance_mm = 0.01;
+/// The B-surface mesh tolerance in mm and the grid point budgets of src/placement.zig. The
+/// tolerance is src/placement.zig `bsurf_mesh_tol`, or `acis_off_face_tol` with `--vw-acis=0`.
+var mesh_tolerance_mm: f64 = 0.01;
+const acis_off_face_tol_mm = 0.1;
 const bsurf_face_points = 1 << 14;
 const bsurf_owner_points = 1 << 16;
 const bsurf_document_points = 1 << 20;
@@ -2792,7 +2794,7 @@ fn checkSurface(a: Allocator, r: *Report, dx: *Dxf, sr: *const Source, census: ?
         if (dmesh) |d| {
             if (!std.mem.eql(u8, d.kind, kind)) try r.fail("row at {d}: td113 detail names trim kind {s}, and the stream gives {s}", .{ off, d.kind, kind });
             if (!std.mem.eql(u8, d.method, if (grid) "rectangle_grid" else "trim_polygon")) try r.fail("row at {d}: td113 kind {s} with method {s}", .{ off, kind, d.method });
-            if (!(d.deviation <= mesh_tolerance_mm)) try r.fail("row at {d}: td113 deviation {e} mm is above the 0.01 mm tolerance", .{ off, d.deviation });
+            if (!(d.deviation <= mesh_tolerance_mm)) try r.fail("row at {d}: td113 deviation {e} mm is above the {d} mm tolerance", .{ off, d.deviation, mesh_tolerance_mm });
             const exact = std.mem.eql(u8, d.bound, "exact");
             const provable = if (grid) n.degree[0] == 1 and n.degree[1] == 1 and !n.rational() else d.deviation == 0;
             if (exact and !provable) try r.fail("row at {d}: td113 bound exact, and only a degree 1x1 non-rational grid or a zero-deviation trim polygon has a proved bound", .{off});
@@ -4733,7 +4735,7 @@ pub fn checkDiagnostics(a: Allocator, r: *Report, text: []const u8, census: ?*Ce
             if (nt.meshed + nt.budget > nt.faces) try r.fail("row at {d}: {d} meshed and {d} over budget of {d} B-surface faces", .{ off, nt.meshed, nt.budget, nt.faces });
             note_points += nt.points;
             if (nt.points > bsurf_owner_points) try r.fail("row at {d}: {d} B-surface grid points are above the 65536-point owner budget", .{ off, nt.points });
-            if (!(nt.deviation <= mesh_tolerance_mm)) try r.fail("row at {d}: B-surface mesh deviation {e} mm is above the 0.01 mm tolerance", .{ off, nt.deviation });
+            if (!(nt.deviation <= mesh_tolerance_mm)) try r.fail("row at {d}: B-surface mesh deviation {e} mm is above the {d} mm tolerance", .{ off, nt.deviation, mesh_tolerance_mm });
             if ((nt.meshed > 0) != mesh_repr) try r.fail("row at {d}: {d} B-surface faces meshed, and the representation is '{s}'", .{ off, nt.meshed, if (repr == .string) repr.string else "null" });
             if (nt.meshed > 0 and !std.mem.eql(u8, status, "fallback")) try r.fail("row at {d}: B-surface faces meshed, and the status is '{s}'", .{ off, status });
             try checkSurfaceWorld(r, dxf, off, o, nt, if (pl == .integer and pl.integer >= 0) @intCast(pl.integer) else null, &surface_world);
@@ -5316,7 +5318,7 @@ pub fn main(init: std.process.Init) !void {
     var opt = DiagOptions{};
     var max_records: u64 = 50_000_000;
     while (args.next()) |x| {
-        if (std.mem.startsWith(u8, x, "--doc=")) doc = x[6..] else if (std.mem.startsWith(u8, x, "--dxf=")) dxf_path = x[6..] else if (std.mem.startsWith(u8, x, "--stderr=")) err_path = x[9..] else if (std.mem.startsWith(u8, x, "--census=")) census_path = x[9..] else if (std.mem.startsWith(u8, x, "--stream=")) stream_path = x[9..] else if (std.mem.eql(u8, x, "--require-diagnostics")) opt.require = true else if (std.mem.eql(u8, x, "--match-vectorworks")) opt.match = true else if (std.mem.startsWith(u8, x, "--max-records=")) {
+        if (std.mem.startsWith(u8, x, "--doc=")) doc = x[6..] else if (std.mem.startsWith(u8, x, "--dxf=")) dxf_path = x[6..] else if (std.mem.startsWith(u8, x, "--stderr=")) err_path = x[9..] else if (std.mem.startsWith(u8, x, "--census=")) census_path = x[9..] else if (std.mem.startsWith(u8, x, "--stream=")) stream_path = x[9..] else if (std.mem.eql(u8, x, "--require-diagnostics")) opt.require = true else if (std.mem.eql(u8, x, "--match-vectorworks")) opt.match = true else if (std.mem.eql(u8, x, "--vw-acis=0")) mesh_tolerance_mm = acis_off_face_tol_mm else if (std.mem.startsWith(u8, x, "--max-records=")) {
             max_records = std.fmt.parseInt(u64, x[14..], 10) catch return usage(io);
         } else return usage(io);
     }
@@ -5365,7 +5367,7 @@ fn mapFile(io: Io, path: []const u8) ![]const u8 {
 }
 
 fn usage(io: Io) void {
-    Io.File.stderr().writeStreamingAll(io, "usage: check --doc=NAME --dxf=F [--stderr=F] [--census=F] [--stream=F] [--require-diagnostics] [--match-vectorworks] [--max-records=N]\n") catch {};
+    Io.File.stderr().writeStreamingAll(io, "usage: check --doc=NAME --dxf=F [--stderr=F] [--census=F] [--stream=F] [--require-diagnostics] [--match-vectorworks] [--vw-acis=0] [--max-records=N]\n") catch {};
     std.process.exit(2);
 }
 
@@ -6083,6 +6085,16 @@ test "diag: a surface mesh deviation above 0.01 mm fails" {
     try expectDiag(comptime surf(swap(row_sm, "deviation 0.004", "deviation 0.02"), diag_ref ++ diag_ref2 ++ diag_bud, sum_surf), census_ok, "above the 0.01 mm tolerance");
 }
 
+test "diag: with --vw-acis=0 a surface mesh within 0.1 mm passes, and the 0.01 mm budget detail fails" {
+    mesh_tolerance_mm = acis_off_face_tol_mm;
+    defer mesh_tolerance_mm = 0.01;
+    const row = comptime swap(row_sm, "deviation 0.004", "deviation 0.02");
+    const bud = comptime swap(diag_bud, "within 0.01 mm", "within 0.1 mm");
+    try expectDiag(comptime surf(row, diag_ref ++ diag_ref2 ++ bud, sum_surf), census_ok, null);
+    try expectDiag(comptime surf(swap(row_sm, "deviation 0.004", "deviation 0.2"), diag_ref ++ diag_ref2 ++ bud, sum_surf), census_ok, "above the 0.1 mm tolerance");
+    try expectDiag(comptime surf(row, diag_ref ++ diag_ref2 ++ diag_bud, sum_surf), census_ok, "the tolerance is not the run's mesh tolerance");
+}
+
 test "diag: meshed faces with a wire representation fail" {
     try expectDiag(comptime surf(swap(row_sm, "wire+surface_mesh", "wire"), diag_ref ++ diag_ref2 ++ diag_bud, sum_surf), census_ok, "and the representation is 'wire'");
 }
@@ -6151,7 +6163,7 @@ test "diag: a budget face with any reason fails" {
 }
 
 test "diag: a budget face with another tolerance fails" {
-    try expectDiag(comptime surf(row_sm, diag_ref ++ diag_ref2 ++ swap(diag_bud, "within 0.01 mm", "within 0.02 mm"), sum_surf), census_ok, "the tolerance is not 0.01 mm");
+    try expectDiag(comptime surf(row_sm, diag_ref ++ diag_ref2 ++ swap(diag_bud, "within 0.01 mm", "within 0.02 mm"), sum_surf), census_ok, "the tolerance is not the run's mesh tolerance");
 }
 
 test "diag: a budget face with an unknown budget fails" {

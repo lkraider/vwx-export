@@ -6,7 +6,10 @@
 //! XT reader still reads it exactly as a `SabBody` (`readXtSab`), and this module meshes that
 //! body face by face:
 //! - Each loop is the chain of its coedges. A line edge gives its two vertices. A spline edge
-//!   is sampled until each chord lies within `tol` of the curve.
+//!   is sampled until each chord lies within `tol` of the curve, and until the image of each
+//!   chord's (u, v) midpoint on each spline face of the edge lies within `tol` of the curve:
+//!   the trim mesher joins loop points straight in (u, v), and on a sphere such a segment
+//!   leaves the edge. An edge is sampled once for every face that uses it.
 //! - A spline face meshes on its own surface. A plane face meshes on a degree-1 patch that
 //!   covers its loops in the plane's frame.
 //! - Each face goes through `bspline.faceDomainIn` and `Surface.meshDomain`, the trim mesher
@@ -16,6 +19,7 @@
 
 const std = @import("std");
 const bspline = @import("bspline.zig");
+const bspline_trim = @import("bspline_trim.zig");
 const writer2d = @import("writer2d.zig");
 
 const Allocator = std.mem.Allocator;
@@ -35,15 +39,45 @@ const merge_tol = 1e-3;
 /// The most points a spline edge is sampled with.
 const max_samples = 4096;
 
+/// The samples of one edge: `fine` meets the (u, v) test of `edgePoints`, `chord` the chord
+/// test alone.
+const Samples = struct { fine: []const V3, chord: []const V3 };
+
+/// The loop budget of `bspline_trim`: a loop of more points, or loops of more points in all,
+/// refuse with `TrimLoopPoints`.
+pub const Budget = struct { loop: usize = bspline_trim.max_loop, total: usize = bspline_trim.max_total };
+
 /// The triangles of every face of `body`, or null with `decline` set when a face cannot be
 /// meshed. `tol` is the largest distance in export units of a triangle or a loop chord from
 /// the body. The caller frees the slice.
 pub fn faces(gpa: Allocator, body: SabBody, tol: f64, decline: *?Decline) !?[]Tri {
+    return facesIn(gpa, body, tol, decline, .{});
+}
+
+/// `faces` with the loop budget `budget`. A face whose `fine` loops go over it, or are refused
+/// by the trim or the mesher, takes the `chord` samples of its edges instead, so it meshes, or
+/// declines with the same reason, wherever the chord test alone did.
+pub fn facesIn(gpa: Allocator, body: SabBody, tol: f64, decline: *?Decline, budget: Budget) !?[]Tri {
     var out: std.ArrayList(Tri) = .empty;
     errdefer out.deinit(gpa);
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
     const a = arena_state.allocator();
+    // The spline surfaces and the edge samples live for the whole body.
+    var body_state = std.heap.ArenaAllocator.init(gpa);
+    defer body_state.deinit();
+    const ba = body_state.allocator();
+    const spl = try ba.alloc(?bspline.Surface, body.faces.len);
+    for (body.faces, spl, 0..) |f, *sf, fi| sf.* = switch (f.surface) {
+        .plane => null,
+        .spline => |sp| splineSurface(ba, sp.sf) catch |e| {
+            if (e == error.OutOfMemory) return e;
+            decline.* = .{ .face = fi, .why = bspline.reason(e) };
+            return null;
+        },
+    };
+    const samples = try ba.alloc(?Samples, body.edges.len);
+    @memset(samples, null);
     for (body.faces, 0..) |f, fi| {
         _ = arena_state.reset(.retain_capacity);
         const n_loops = f.loops[1] - f.loops[0];
@@ -52,29 +86,45 @@ pub fn faces(gpa: Allocator, body: SabBody, tol: f64, decline: *?Decline) !?[]Tr
             return null;
         }
         const loops = try a.alloc([]const V3, n_loops);
-        for (loops, f.loops[0]..) |*l, li| {
-            l.* = loopPoints(a, body, body.loops[li], tol) catch |e| {
+        // The fine samples first. A face whose fine loops go over the budget, or that the
+        // trim or the mesher refuses on them, takes the chord samples of its edges and their
+        // result, refusal included, as before the (u, v) test.
+        var m: bspline.Mesh = undefined;
+        attempt: for ([_]bool{ true, false }) |fine| {
+            var total: usize = 0;
+            var over = false;
+            for (loops, f.loops[0]..) |*l, li| {
+                l.* = loopPoints(a, ba, body, body.loops[li], tol, spl, samples, fine) catch |e| {
+                    if (e == error.OutOfMemory) return e;
+                    if (fine) continue :attempt;
+                    decline.* = .{ .face = fi, .why = bspline.reason(e) };
+                    return null;
+                };
+                total += l.len;
+                over = over or l.len > budget.loop;
+            }
+            if (fine and (over or total > budget.total)) continue;
+            const s = surfaceOf(a, f.surface, loops) catch |e| {
                 if (e == error.OutOfMemory) return e;
+                if (fine) continue;
                 decline.* = .{ .face = fi, .why = bspline.reason(e) };
                 return null;
             };
+            var why: bspline.Refusal = .{};
+            const d = bspline.faceDomainIn(a, s, .{}, loops, null, tol, &why) catch |e| {
+                if (e == error.OutOfMemory) return e;
+                if (fine) continue;
+                decline.* = .{ .face = fi, .why = bspline.reason(e) };
+                return null;
+            };
+            m = s.meshDomain(a, .{}, d, .{ .tol = tol, .flip = f.reversed }) catch |e| {
+                if (e == error.OutOfMemory) return e;
+                if (fine) continue;
+                decline.* = .{ .face = fi, .why = bspline.reason(e) };
+                return null;
+            };
+            break;
         }
-        const s = surfaceOf(a, f.surface, loops) catch |e| {
-            if (e == error.OutOfMemory) return e;
-            decline.* = .{ .face = fi, .why = bspline.reason(e) };
-            return null;
-        };
-        var why: bspline.Refusal = .{};
-        const d = bspline.faceDomainIn(a, s, .{}, loops, null, tol, &why) catch |e| {
-            if (e == error.OutOfMemory) return e;
-            decline.* = .{ .face = fi, .why = bspline.reason(e) };
-            return null;
-        };
-        const m = s.meshDomain(a, .{}, d, .{ .tol = tol, .flip = f.reversed }) catch |e| {
-            if (e == error.OutOfMemory) return e;
-            decline.* = .{ .face = fi, .why = bspline.reason(e) };
-            return null;
-        };
         for (m.tris) |t| {
             const v = [3]V3{ m.pts[t[0]], m.pts[t[1]], m.pts[t[2]] };
             // A triangle with two corners on one point, as at a sphere's pole, has no area: two
@@ -90,11 +140,13 @@ pub fn faces(gpa: Allocator, body: SabBody, tol: f64, decline: *?Decline) !?[]Tr
 
 /// The points of loop `l` in coedge order, each joint once, the first point not repeated at
 /// the end.
-fn loopPoints(a: Allocator, body: SabBody, l: SabBody.Loop, tol: f64) ![]V3 {
+fn loopPoints(a: Allocator, ba: Allocator, body: SabBody, l: SabBody.Loop, tol: f64, spl: []const ?bspline.Surface, samples: []?Samples, fine: bool) ![]V3 {
     const cs = body.coedges[l.first..l.end];
     const pieces = try a.alloc([]V3, cs.len);
     for (cs, pieces) |c, *piece| {
-        piece.* = try edgePoints(a, body, body.edges[c.edge], tol);
+        if (samples[c.edge] == null) samples[c.edge] = try edgePoints(ba, body, c.edge, tol, spl);
+        const sm = samples[c.edge].?;
+        piece.* = try a.dupe(V3, if (fine) sm.fine else sm.chord);
         if (c.reversed) std.mem.reverse(V3, piece.*);
     }
     // The chain is checked by geometry as well: each piece runs on from the end of the one
@@ -128,33 +180,67 @@ fn loopPoints(a: Allocator, body: SabBody, l: SabBody.Loop, tol: f64) ![]V3 {
     return pts.items;
 }
 
-/// The points of edge `e` from its first vertex to its second. A spline edge gives samples of
-/// its curve, its own end points included, and `loopPoints` joins the edges within `tol`.
-fn edgePoints(a: Allocator, body: SabBody, e: SabBody.Bedge, tol: f64) ![]V3 {
+/// The points of edge `ei` from its first vertex to its second. A spline edge gives samples of
+/// its curve, its own end points included, and `loopPoints` joins the edges within `tol`. Each
+/// chord lies within `tol` of the curve, and so does the image of its (u, v) midpoint on each
+/// spline surface of the faces that use the edge (`spl`). Where the (u, v) test is not met
+/// by `max_samples` points, as near a pole where u is undefined, the first sampling that meets
+/// the chord test is kept. `chord` is that first sampling.
+fn edgePoints(a: Allocator, body: SabBody, ei: usize, tol: f64, spl: []const ?bspline.Surface) !Samples {
+    const e = body.edges[ei];
+    var surfs: [4]bspline.Surface = undefined;
+    var n_surfs: usize = 0;
+    for (body.coedges) |c| {
+        if (c.edge != ei or n_surfs == surfs.len) continue;
+        if (spl[body.loops[c.loop].face]) |sf| {
+            surfs[n_surfs] = sf;
+            n_surfs += 1;
+        }
+    }
     switch (e.curve) {
         .line => {
             const out = try a.alloc(V3, 2);
             out[0] = body.points[e.v[0]];
             out[1] = body.points[e.v[1]];
-            return out;
+            return .{ .fine = out, .chord = out };
         },
         .spline => |sp| {
             const c = try curveOf(a, sp);
+            var chord_ok: ?[]V3 = null;
+            // The (u, v) of each sample on each surface, found once: a sample of one pass is
+            // sample 2i of the next.
+            var prev: [4][]?Uv = .{ &.{}, &.{}, &.{}, &.{} };
             var n: usize = 8;
             while (n <= max_samples) : (n *= 2) {
                 const out = try a.alloc(V3, n + 1);
                 var ok = true;
+                var on_surface = true;
                 for (out, 0..) |*p, i| p.* = try c.eval(param(e.t, i, n));
+                var uv: [4][]?Uv = undefined;
+                for (uv[0..n_surfs], prev[0..n_surfs]) |*u, pv| {
+                    u.* = try a.alloc(?Uv, n + 1);
+                    @memset(u.*, null);
+                    for (pv, 0..) |x, i| u.*[2 * i] = x;
+                }
                 for (0..n) |i| {
                     const mid = try c.eval(param(e.t, 2 * i + 1, 2 * n));
                     if (segDist(mid, out[i], out[i + 1]) > tol) {
                         ok = false;
                         break;
                     }
+                    if (on_surface) for (surfs[0..n_surfs], uv[0..n_surfs]) |sf, u| {
+                        if (!uvChordOn(sf, uvAt(sf, u, out, i), uvAt(sf, u, out, i + 1), mid, tol)) {
+                            on_surface = false;
+                            break;
+                        }
+                    };
                 }
-                if (ok) return out;
+                prev = uv;
+                if (ok and chord_ok == null) chord_ok = out;
+                if (ok and on_surface) return .{ .fine = out, .chord = chord_ok.? };
             }
-            return error.EdgeSamples;
+            const chord = chord_ok orelse return error.EdgeSamples;
+            return .{ .fine = chord, .chord = chord };
         },
     }
 }
@@ -303,6 +389,43 @@ fn dot(p: V3, q: V3) f64 {
 
 fn cross(p: V3, q: V3) V3 {
     return .{ p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0] };
+}
+
+/// The (u, v) of a sample on a surface, or none when it does not invert.
+const Uv = struct { u: f64, v: f64, ok: bool };
+
+/// The (u, v) of sample `i` of `pts` on `s`, inverted on first use and kept in `cache`.
+fn uvAt(s: bspline.Surface, cache: []?Uv, pts: []const V3, i: usize) Uv {
+    if (cache[i]) |x| return x;
+    const got: Uv = if (bspline.invert(s, .{}, pts[i])) |x| .{ .u = x.u, .v = x.v, .ok = true } else |_| .{ .u = 0, .v = 0, .ok = false };
+    cache[i] = got;
+    return got;
+}
+
+/// True when the point of `s` at the (u, v) midpoint of samples `a0` and `a1` lies within
+/// `tol` of `mid`, the curve point between them. The midpoint runs the shorter way across the
+/// seam of a closed direction. A sample that does not invert passes: the trim mesher refuses
+/// it itself.
+fn uvChordOn(s: bspline.Surface, a0: Uv, a1: Uv, mid: V3, tol: f64) bool {
+    if (!a0.ok or !a1.ok) return true;
+    const r = s.domain();
+    const um = seamMid(a0.u, a1.u, r.u0, r.u1, s.closed_u);
+    const vm = seamMid(a0.v, a1.v, r.v0, r.v1, s.closed_v);
+    const q = s.eval(um, vm) catch return true;
+    return dist(q, mid) <= tol;
+}
+
+/// The midpoint of `x0` and `x1` in [lo, hi], the shorter way around when `closed`.
+fn seamMid(x0: f64, x1: f64, lo: f64, hi: f64, closed: bool) f64 {
+    var d = x1 - x0;
+    const w = hi - lo;
+    if (closed and @abs(d) > 0.5 * w) d -= std.math.sign(d) * w;
+    var m = x0 + 0.5 * d;
+    if (closed) {
+        if (m < lo) m += w;
+        if (m > hi) m -= w;
+    }
+    return m;
 }
 
 /// The distance from `p` to segment s0-s1.

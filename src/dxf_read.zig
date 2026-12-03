@@ -4101,6 +4101,8 @@ pub const TestBody = struct {
         circle: struct { c: [3]f64, n: [3]f64, x: [3]f64, r: f64 },
         ellipse: struct { c: [3]f64, n: [3]f64, x: [3]f64, r: f64, minor: f64 },
         bcurve: BCurve,
+        /// The INTERSECTION of the surfaces of faces `faces`, its CHART the edge's `pts`.
+        intersection: struct { faces: [2]usize, chordal: f64 },
     };
     /// A B_CURVE of `pts`, with weights `w` when rational, on distinct knots with
     /// multiplicities. When `trim` is set, the edge curve is a TRIMMED_CURVE with those parameters.
@@ -4351,6 +4353,26 @@ fn testCurvedXt(buf: *std.ArrayList(u8), body: TestBody) !void {
                     try xt.bcurve(buf, &seen, body, curve0 + id, extra, c);
                     extra += 4;
                 }
+            },
+            .intersection => |c| {
+                try testXtNode(buf, &seen, 38, curve0 + id, &(head ++ [_]TestXtVal{ .{ .p = surf0 + @as(u32, @intCast(c.faces[0])) }, .{ .p = surf0 + @as(u32, @intCast(c.faces[1])) }, .{ .p = extra }, .{ .p = 0 }, .{ .p = 0 } }));
+                // The CHART is a variable node of its points: base parameter, base scale, point
+                // count, chordal error, angular error and two parameter errors precede them.
+                try buf.appendSlice(a, &std.mem.toBytes(std.mem.nativeToBig(u16, 40)));
+                if (!seen[40]) try buf.append(a, 0xff);
+                seen[40] = true;
+                try buf.appendSlice(a, &std.mem.toBytes(std.mem.nativeToBig(u32, @intCast(e.pts.len))));
+                try buf.appendSlice(a, &std.mem.toBytes(std.mem.nativeToBig(u16, @intCast(extra + 1))));
+                const f64s = struct {
+                    pub fn put(bf: *std.ArrayList(u8), fs: []const f64) !void {
+                        for (fs) |f| try bf.appendSlice(std.testing.allocator, &std.mem.toBytes(std.mem.nativeToBig(u64, @bitCast(f))));
+                    }
+                };
+                try f64s.put(buf, &.{ 0, 1 });
+                try buf.appendSlice(a, &std.mem.toBytes(std.mem.nativeToBig(u32, @intCast(e.pts.len))));
+                try f64s.put(buf, &.{ c.chordal / 1e4, 0, 0, 0 });
+                for (e.pts) |q| try f64s.put(buf, &xt.pt(body, q));
+                extra += 1;
             },
         }
     }
@@ -5200,6 +5222,7 @@ pub const TestComplete = struct {
             .colours = findColourTable(stream),
             .spline_solids = spline_solids,
             .plan_layers = plan,
+            .face_tol = main.faceTol(c.acis),
         };
         if (view != null and !plan and hidden != .match) t.cx.view_rule = viewAlways;
         // As `exportDxf`: pens take the document's colour table in every mode.
@@ -7870,7 +7893,7 @@ test "complete export: splineCsg writes a spline solid without meshing its B-sur
     try std.testing.expectEqualStrings("spline_solid", t.row(owner).?.representation.?);
     // Both faces mesh, but the written solid takes no point of the budget.
     var all: usize = main.bsurf_document_points;
-    var r = (try main.readBSurfaces(std.testing.allocator, c.s.buf.items, &c.tree, owner, c.k, &all, false)).?;
+    var r = (try main.readBSurfaces(std.testing.allocator, c.s.buf.items, &c.tree, owner, c.k, main.bsurf_mesh_tol, &all, false)).?;
     defer r.deinit(std.testing.allocator);
     try std.testing.expect(all < main.bsurf_document_points);
     try std.testing.expectEqual(main.bsurf_document_points, t.cx.surface_left);
@@ -8513,6 +8536,26 @@ test "complete export: td113 polyfaces, td111 SPLINEs and trim rows in a layer, 
     try std.testing.expectEqual(@as(usize, 3), TestComplete.count(ent, "\nINSERT\n"));
 }
 
+test "complete export: with --vw-acis=0 a td113 surface meshes within 0.1 mm, and the default export within 0.01 mm" {
+    // The parabolic net rises 30 units over 100, so a 0.1 mm mesh sags past 0.01 mm.
+    var dev: [2]f64 = undefined;
+    for ([_]bool{ true, false }, 0..) |acis, i| {
+        var c = TestCensus.init();
+        defer c.deinit();
+        c.acis = acis;
+        _ = try c.layer(1, 1);
+        const s = try testNurbsSurface(&c, 0, .{ 2, 3 }, .{ 1, 2 }, &test_curved_h, &test_unit2, &test_quad_k);
+        try c.finish(64, &.{});
+        const t = try TestComplete.run(&c);
+        defer t.deinit();
+        try std.testing.expectEqual(main.faceTol(acis), t.cx.face_tol);
+        dev[i] = t.row(s).?.deviation.?;
+    }
+    try std.testing.expect(dev[0] <= main.bsurf_mesh_tol);
+    try std.testing.expect(dev[1] > main.bsurf_mesh_tol);
+    try std.testing.expect(dev[1] <= main.acis_off_face_tol);
+}
+
 test "complete export: td113 behind a degenerate transform or a 2D component group is unreached" {
     var c = TestCensus.init();
     defer c.deinit();
@@ -8946,6 +8989,79 @@ fn testRevolveBand(m: [9]f64, o: [3]f64, surf: TestBody.Surface, r0: f64, z0: f6
     return tc;
 }
 
+test "readXtSab: a CONE ring edge with no curve is the circle that the SP_CURVE of its cone fin traces" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = testRot(0, 0.7);
+    const o = [3]f64{ 3, -2, 5 };
+    const c = 1.0 / @sqrt(1.25);
+    const surf: TestBody.Surface = .{ .cone = .{ .p = o, .axis = testPlace(m, .{ 0, 0, 0 }, .{ 0, 0, 1 }), .r = 10, .sin = -0.5 * c, .cos = c, .x = testPlace(m, .{ 0, 0, 0 }, .{ 1, 0, 0 }) } };
+    // Rows in (angle, height), in source units of 1e4 mm: once clockwise around the top rim of
+    // radius 6 at height 8, as its fin runs; the same rim counterclockwise; a turn that climbs 1 mm.
+    const h = 8e-4;
+    const tau = 2 * std.math.pi;
+    for ([_][]const [2]f64{ &.{ .{ tau, h }, .{ 0, h } }, &.{ .{ 0, h }, .{ tau, h } }, &.{ .{ tau, h }, .{ 0, h + 1e-4 } } }, 0..) |uv, k| {
+        var tc = try testRevolveBand(m, o, surf, 10, 0, 6, 8, 16);
+        defer tc.deinit();
+        const want = (try testXtSab(a, tc.body)).body;
+        @constCast(tc.body.e)[1].curve = .tolerant;
+        @constCast(tc.body.f[2].loops[1])[0].sp = .{ .uv = uv, .knots = &.{ 0, 1 }, .mult = &.{ 2, 2 }, .t = .{ 0, 1 } };
+        const got = try testXtSab(a, tc.body);
+        if (k > 0) {
+            try std.testing.expectEqualStrings(if (k == 1) "ring_sense" else "ring_cone", got.declined);
+            continue;
+        }
+        if (got == .declined) std.debug.print("declined {s}\n", .{got.declined});
+        try std.testing.expect(got == .body);
+        try std.testing.expectEqual(want.edges.len, got.body.edges.len);
+        try std.testing.expectEqual(want.points.len, got.body.points.len);
+        for (want.points, got.body.points) |p, q| for (p, q) |x, y| try std.testing.expectApproxEqAbs(x, y, 1e-9);
+        try std.testing.expectApproxEqRel(try testRingLoop(want, 2), try testRingLoop(got.body, 2), 1e-9);
+    }
+}
+
+test "readXtSab: the pcurves of an INTERSECTION edge with its vertices on its faces fit the same in metres as in millimetres" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // testHalfCylinder with its top plane turned 0.3 rad about the y axis, through the line x = 0
+    // that holds the top vertices. The top arc is the INTERSECTION of that plane and the cylinder.
+    const r = 10.0;
+    const h = 20.0;
+    const tn = 0.3;
+    var tc = try testHalfCylinder(testRot(2, 0), .{ 0, 0, 0 }, .{ 0, 0, 0 }, r, h, 16);
+    defer tc.deinit();
+    const es: []TestBody.BodyEdge = @constCast(tc.body.e);
+    const top: [][3]f64 = @constCast(es[1].pts);
+    for (top[1 .. top.len - 1], 1..) |*q, j| {
+        const t = std.math.pi * (@as(f64, @floatFromInt(j)) / 16 - 0.5);
+        q.* = .{ r * @cos(t), r * @sin(t), h - r * @cos(t) * @tan(tn) };
+    }
+    es[1].curve = .{ .intersection = .{ .faces = .{ 1, 3 }, .chordal = 0.1 } };
+    @constCast(tc.body.f)[1].s = .{ .plane = .{ .p = .{ 0, 0, h }, .n = .{ @sin(tn), 0, @cos(tn) }, .x = .{ @cos(tn), 0, -@sin(tn) } } };
+    var buf: std.ArrayList(u8) = .empty;
+    defer buf.deinit(std.testing.allocator);
+    try testCurvedXt(&buf, tc.body);
+    const x = try Xt.parse(a, try a.dupe(u8, buf.items));
+    // fitGap's floor exceeds sab_fit_tol * k in metres. It must not widen the pcurve gap, so the
+    // fits keep their knots, as the gap scales with k.
+    var knots: [2][]usize = undefined;
+    for ([_]f64{ 1, 1e-3 }, &knots) |k, *kn| {
+        const got = try readXtSab(a, &x, bsa.Place.xt(.{ 0, 0, 0 }), k);
+        if (got == .declined) std.debug.print("declined {s}\n", .{got.declined});
+        try std.testing.expect(got == .bodies);
+        const b = got.bodies[0];
+        kn.* = try a.alloc(usize, b.coedges.len);
+        for (b.coedges, kn.*) |c, *n| n.* = if (c.pcurve) |pc| switch (pc) {
+            .line => 2,
+            .spline => |q| q.knots.len,
+        } else 0;
+    }
+    try std.testing.expect(std.mem.max(usize, knots[0]) > 8);
+    try std.testing.expectEqualSlices(usize, knots[0], knots[1]);
+}
+
 test "readXtSab: a whole CONE, SPHERE or TORUS band between two CIRCLE rings is one closed face on its surface with a seam" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -9339,6 +9455,100 @@ test "readXtSab: a SPHERE face with no loop is the whole sphere with a seam from
         const w = kv[0] + (kv[kv.len - 1] - kv[0]) * @as(f64, @floatFromInt(j)) / 16;
         try std.testing.expectApproxEqAbs(r, len3(sub3(testSabSurfaceAt(sf, u, w), testPlace(m, o, .{ 0, 0, 0 }))), 1e-9);
     };
+}
+
+/// The csg.intersect shape: the sphere of radius `r` at the origin, cut by the planes z = `zc`
+/// and x = `xc`. Two arcs meet the line where the planes cross at A (y > 0) and B.
+fn testSphereTwoCuts(a: Allocator, r: f64, zc: f64, xc: f64, axis: [3]f64, sx: [3]f64, n: usize) !TestBody {
+    const yv = @sqrt(r * r - zc * zc - xc * xc);
+    const pa = [3]f64{ xc, yv, zc };
+    const pb = [3]f64{ xc, -yv, zc };
+    const rz = @sqrt(r * r - zc * zc);
+    const rx = @sqrt(r * r - xc * xc);
+    // Arc 0 on the circle z = zc from A to B through x < xc, counterclockwise about +z.
+    const ta = std.math.atan2(yv, xc);
+    const p0 = try a.alloc([3]f64, n + 1);
+    for (p0, 0..) |*q, i| {
+        const t = ta + (2 * std.math.pi - 2 * ta) * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n));
+        q.* = .{ rz * @cos(t), rz * @sin(t), zc };
+    }
+    // Arc 1 on the circle x = xc, (y, z) = rx (cos s, sin s), from B to A through z < zc.
+    const sa = std.math.atan2(zc, yv);
+    const sb = std.math.atan2(zc, -yv) - 2 * std.math.pi;
+    const p1 = try a.alloc([3]f64, n + 1);
+    for (p1, 0..) |*q, i| {
+        const t = sb + (sa - sb) * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n));
+        q.* = .{ xc, rx * @cos(t), rx * @sin(t) };
+    }
+    p0[0] = pa;
+    p0[n] = pb;
+    p1[0] = pb;
+    p1[n] = pa;
+    const v = try a.dupe([3]f64, &.{ pa, pb });
+    const e = try a.dupe(TestBody.BodyEdge, &.{
+        .{ .curve = .{ .circle = .{ .c = .{ 0, 0, zc }, .n = .{ 0, 0, 1 }, .x = .{ 1, 0, 0 }, .r = rz } }, .a = 0, .b = 1, .pts = p0 },
+        .{ .curve = .{ .circle = .{ .c = .{ xc, 0, 0 }, .n = .{ 1, 0, 0 }, .x = .{ 0, 1, 0 }, .r = rx } }, .a = 1, .b = 0, .pts = p1 },
+        .{ .curve = .line, .a = 0, .b = 1, .pts = try a.dupe([3]f64, &.{ pa, pb }) },
+    });
+    const U = TestBody.Use;
+    const f = try a.dupe(TestBody.Face, &.{
+        .{ .s = .{ .plane = .{ .p = .{ 0, 0, zc }, .n = .{ 0, 0, 1 }, .x = .{ 1, 0, 0 } } }, .loops = try a.dupe([]const U, &.{try a.dupe(U, &.{ .{ .e = 0, .fwd = true }, .{ .e = 2, .fwd = false } })}) },
+        .{ .s = .{ .plane = .{ .p = .{ xc, 0, 0 }, .n = .{ 1, 0, 0 }, .x = .{ 0, 1, 0 } } }, .loops = try a.dupe([]const U, &.{try a.dupe(U, &.{ .{ .e = 1, .fwd = true }, .{ .e = 2, .fwd = true } })}) },
+        .{ .s = .{ .sphere = .{ .p = .{ 0, 0, 0 }, .axis = axis, .r = r, .x = sx } }, .loops = try a.dupe([]const U, &.{try a.dupe(U, &.{ .{ .e = 0, .fwd = false }, .{ .e = 1, .fwd = false } })}) },
+    });
+    return .{ .v = v, .e = e, .f = f };
+}
+
+test "sab_mesh.faces: a sphere cut by two planes meshes with no triangle past a plane by more than tol" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The sphere's axis lies 1.4 rad off z, so neither cut circle is a u or v line of its
+    // surface: a straight (u, v) segment between two loop points leaves the circle. Before
+    // the (u, v) chord test the sphere face reached 0.0142 past the plane z = 1.5 at tol 0.01.
+    const th = 1.4;
+    const body = try testSphereTwoCuts(a, 7.5, 1.5, 4.75, .{ @sin(th), 0, @cos(th) }, .{ 0, 1, 0 }, 64);
+    const got = try testXtSab(a, body);
+    if (got == .declined) std.debug.print("declined {s}\n", .{got.declined});
+    const tol = 0.01;
+    var decline: ?main.sab_mesh.Decline = null;
+    const tris = (try main.sab_mesh.faces(std.testing.allocator, got.body, tol, &decline)) orelse {
+        std.debug.print("declined face {d}: {s}\n", .{ decline.?.face, decline.?.why });
+        return error.TestUnexpectedResult;
+    };
+    defer std.testing.allocator.free(tris);
+    try std.testing.expect(tris.len > 1000);
+    var over: f64 = 0;
+    for (tris) |t| for (t.v) |p| {
+        over = @max(over, @max(p[2] - 1.5, p[0] - 4.75));
+    };
+    if (over > tol) std.debug.print("a vertex lies {d} past a plane\n", .{over});
+    try std.testing.expect(over <= tol);
+}
+
+test "sab_mesh.faces: a face whose refined loops go over the loop budget meshes with its chord samples" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The two-cut sphere with a loop budget of 3 points: every face goes over it, so each
+    // meshes on the samples of the chord test alone, as before the (u, v) test, and the sphere
+    // face reaches 0.0142 past the plane z = 1.5 again. Without the fallback the refined loops
+    // would go to bspline_trim and a face over its budget would refuse with trim_loop_points.
+    const th = 1.4;
+    const body = try testSphereTwoCuts(a, 7.5, 1.5, 4.75, .{ @sin(th), 0, @cos(th) }, .{ 0, 1, 0 }, 64);
+    const got = try testXtSab(a, body);
+    const tol = 0.01;
+    var decline: ?main.sab_mesh.Decline = null;
+    const tris = (try main.sab_mesh.facesIn(std.testing.allocator, got.body, tol, &decline, .{ .loop = 3, .total = 3 })) orelse {
+        std.debug.print("declined face {d}: {s}\n", .{ decline.?.face, decline.?.why });
+        return error.TestUnexpectedResult;
+    };
+    defer std.testing.allocator.free(tris);
+    var over: f64 = 0;
+    for (tris) |t| for (t.v) |p| {
+        over = @max(over, @max(p[2] - 1.5, p[0] - 4.75));
+    };
+    try std.testing.expect(over > tol);
 }
 
 test "readXtSab: a SPUN_SURF of a circle touching its axis, with no loop, is the whole horn torus with a seam from the axis point back to it" {

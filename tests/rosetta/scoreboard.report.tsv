@@ -6,14 +6,13 @@ object	34	omitted	missing_topology	bad_sections; spline_solid declined: wire_onl
 object	34	omitted	missing_topology	no_result; wire no_result	12	4	plugin.combined.02
 object	38	omitted	missing_topology	no_result; wire no_result	16	3	plugin.combined.10
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only chart_closed	2	2	plugin.combined.04
-object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only cone_edges	1	1	plugin.combined.01
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only edge_ends	1	1	plugin.combined.02
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only fit_nodes	3	2	plugin.combined.02
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only fit_normal	1	1	plugin.combined.05a
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only intersection_edge	1	1	solid.cylinder.subtract_sphere
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only lump_ring	1	1	plugin.combined.01
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only pcurve_foot	1	1	plugin.combined.05a
-object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only ring_cone	6	2	plugin.combined.01
+object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only ring_cone	2	1	plugin.combined.04
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only ring_cylinder	4	3	plugin.combined.03
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only ring_edge	1	1	plugin.combined.12
 object	84	fallback	missing_decoder	curved_wire; spline_solid declined: wire_only ring_cylinder	1	1	plugin.combined.10

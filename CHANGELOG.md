@@ -4,6 +4,36 @@ All notable changes to vwx-export are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-03
+
+### Changed
+
+- With `--vw-acis=0`, the meshes of curved faces (B-surface and NURBS faces, and the faces of a solid of planes and
+  spheres) lie within 0.1 mm of the surface, not 0.01 mm, as Vectorworks' own facets do: they sag 0.04 to 0.1 mm.
+  On `solid.shell.dome`, `nurbs.surface.revolved`, `solid.sphere.union_offset` and `solid.csg.add` the DXF is 7.7 to
+  13.5 times smaller, the largest facet angle (p99) is 4.5 to 14.2 degrees against Vectorworks' 6.1 to 20.9, the
+  triangles lie within 0.084 mm of the 0.01 mm mesh, and the volume is within 1.1 % of it. The default export and
+  `--match-vectorworks` keep 0.01 mm.
+- With `--vw-acis=0`, a solid whose curved faces now fit the mesh budget is written as those faces, with its other
+  faces as edges, where at 0.01 mm the faces did not fit and the solid was written as an exact 3DSOLID. An example is
+  the torsion spring in `plugin.combined.06` (12,432 3DFACEs and 27 3D polylines). `--vw-acis=0` is for programs that
+  cannot read ACIS, and Vectorworks writes every solid in that mode as 3DFACEs only.
+
+### Fixed
+
+- With `--vw-acis=0`, the triangles of a sphere face cut by a plane stay within the mesh tolerance of the cut. Before,
+  the straight (u, v) segment between two points of the face's loop left the cut on the sphere, and the triangles
+  reached up to 0.034 mm past it at the 0.01 mm tolerance (`solid.csg.intersect`, `solid.csg.subtract`); now
+  0.0023 mm. Such faces get more loop points (8,933 to 9,117 3DFACEs on `solid.csg.intersect`), and exports with
+  these solids take longer: `plugin.combined.04` 462 to 663 ms, `plugin.combined.06` (Vectorworks 2023) 1.7 to 2.1 s,
+  `plugin.combined.08` (Vectorworks 2023) 3.60 to 3.69 s.
+- `vwx-export dxf` writes a curved solid as a 3DSOLID when its vertices lie a little off its faces, by up to the gap an
+  edge allows (0.01 mm, or the edge's own tolerance when larger), as where a hex nut's flats meet its chamfer cone. A
+  cone's ring edge with no curve of its own is read from the curve its face holds. Before, these solids were drawn
+  as their edges.
+- `tools/ci/install-zig.sh`, which installs Zig in the Windows CI job, hashes the archive from standard input, so an
+  archive path with backslashes no longer fails its hash check.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added
@@ -124,5 +154,6 @@ All notable changes to vwx-export are listed here. The format follows
   (x86_64), with their SHA-256 sums. The Windows build is untested: it compiles, but no test has run on
   Windows yet.
 
+[0.3.0]: https://github.com/lkraider/vwx-export/releases/tag/v0.3.0
 [0.2.0]: https://github.com/lkraider/vwx-export/releases/tag/v0.2.0
 [0.1.0]: https://github.com/lkraider/vwx-export/releases/tag/v0.1.0

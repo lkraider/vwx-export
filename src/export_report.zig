@@ -169,7 +169,7 @@ pub const Row = struct {
     ///   surface area.
     /// - `xt_faces` on a td84 CSG owner, with `--vw-acis=0`: `3DFACE`s of `sab_mesh.faces`, the
     ///   faces of a body whose curved faces are planes and spheres, within
-    ///   `mesh_polyface_tol`. `detail` ends `xt faces as <n> 3DFACE`. The row has no
+    ///   `acis_off_face_tol` (0.1 mm). `detail` ends `xt faces as <n> 3DFACE`. The row has no
     ///   `b_surface faces` note and no `deviation`.
     /// - `spline` on a td111: one `SPLINE` per piece with the stored degree, knots, weights
     ///   and control points, in the units of the DXF.

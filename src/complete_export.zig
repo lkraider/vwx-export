@@ -186,6 +186,7 @@ const mesh = main.mesh;
 const sab_mesh = main.sab_mesh;
 const mesh_document_entries = main.mesh_document_entries;
 const mesh_polyface_tol = main.mesh_polyface_tol;
+const acis_off_face_tol = main.acis_off_face_tol;
 const min_node_size = main.min_node_size;
 const model_world = main.model_world;
 const nameLayer = main.nameLayer;
@@ -826,6 +827,8 @@ pub const Complete = struct {
     /// With `spline_solids`: the td113, td84, td24 and td85 owners written as spline 3DSOLIDs and
     /// the ones declined. Their written rows are complete and leave no report line.
     spline_count: struct { td113: [2]usize = .{ 0, 0 }, td84: [2]usize = .{ 0, 0 }, faceted: [2]usize = .{ 0, 0 }, td24: [2]usize = .{ 0, 0 }, td85: [2]usize = .{ 0, 0 } } = .{},
+    /// The tolerance in mm of the B-surface, NURBS and XT face meshes, `faceTol` of the run.
+    face_tol: f64 = bsurf_mesh_tol,
     /// The B-surface grid points left in `bsurf_document_points`.
     surface_left: usize = bsurf_document_points,
     /// The td40 vertices and face indices left in `mesh_document_entries`.
@@ -2631,7 +2634,7 @@ pub const Complete = struct {
         return true;
     }
 
-    /// Write the td113 `e` as polyface meshes of `nurbs_nodes.mesh` within `bsurf_mesh_tol`.
+    /// Write the td113 `e` as polyface meshes of `nurbs_nodes.mesh` within `cx.face_tol`.
     /// The surface takes the face and owner budgets of one XT face and counts against
     /// `surface_left`. The status is `exact` for a mesh whose proved bound is at most
     /// `nurbs_flat_tol`. Any other mesh is a `fallback` with `missing_dxf_mapping`, because
@@ -2646,7 +2649,7 @@ pub const Complete = struct {
         // surface refuses before meshing. `trimRow` gives the reason to each trim, so a
         // sibling trim writes no SPLINE.
         if (cx.trims.surfaceAmbiguous(e.off)) return cx.nurbsRefuse(ci, error.TrimIdentity, limit, budget, status, reason, detail);
-        const sm = nurbs_nodes.mesh(cx.gpa, &s, .{}, .{ .tol = bsurf_mesh_tol }, .{ .max_mesh_points = limit }) catch |err| return cx.nurbsRefuse(ci, err, limit, budget, status, reason, detail);
+        const sm = nurbs_nodes.mesh(cx.gpa, &s, .{}, .{ .tol = cx.face_tol }, .{ .max_mesh_points = limit }) catch |err| return cx.nurbsRefuse(ci, err, limit, budget, status, reason, detail);
         defer sm.mesh.deinit(cx.gpa);
         const m = sm.mesh;
         const a = cx.arena.allocator();
@@ -2742,7 +2745,7 @@ pub const Complete = struct {
         // Vectorworks does (nurbs.surface.revolved).
         if (band) s.trim_rect = s.surface.domain();
         const limit, _ = bsurfLimit(bsurf_owner_points, cx.surface_left);
-        const sm: ?nurbs_nodes.SurfaceMesh = nurbs_nodes.mesh(cx.gpa, &s, .{}, .{ .tol = bsurf_mesh_tol }, .{ .max_mesh_points = limit }) catch |err| blk: {
+        const sm: ?nurbs_nodes.SurfaceMesh = nurbs_nodes.mesh(cx.gpa, &s, .{}, .{ .tol = cx.face_tol }, .{ .max_mesh_points = limit }) catch |err| blk: {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             break :blk null;
         };
@@ -2792,7 +2795,7 @@ pub const Complete = struct {
         for (bodies) |body| {
             const placed = if (frame) |f| try sabMove(a, body, f.r, f.o) else body;
             var refused: ?sab_mesh.Decline = null;
-            const tris = try sab_mesh.faces(cx.gpa, placed, mesh_polyface_tol * cx.k, &refused) orelse {
+            const tris = try sab_mesh.faces(cx.gpa, placed, cx.face_tol * cx.k, &refused) orelse {
                 const d = refused.?;
                 why.* = try std.fmt.allocPrint(keep, "face {d}: {s}", .{ d.face, d.why });
                 return null;
@@ -2848,7 +2851,7 @@ pub const Complete = struct {
                 // The reason says so for the report.
                 const left = cx.surface_left;
                 defer cx.surface_left = left;
-                var bsurf = try readBSurfaces(cx.gpa, cx.stream, cx.tree, e.off, cx.k, &cx.surface_left, true);
+                var bsurf = try readBSurfaces(cx.gpa, cx.stream, cx.tree, e.off, cx.k, cx.face_tol, &cx.surface_left, true);
                 defer if (bsurf) |*r| r.deinit(cx.gpa);
                 const meshed = if (bsurf) |r| for (r.faces.items) |f| {
                     if (f.mesh != null) break true;
@@ -3070,7 +3073,7 @@ pub const Complete = struct {
             .resource_limit => .resource_limit,
         };
         detail.* = switch (err) {
-            error.TooManyPoints, error.ToleranceNotReached => try std.fmt.allocPrint(a, "td{d} {s}: the mesh within {d} mm needs more than {d} grid points. {d} is the {s} budget", .{ td, nurbs_nodes.reason(err), bsurf_mesh_tol, limit, limit, @tagName(budget) }),
+            error.TooManyPoints, error.ToleranceNotReached => try std.fmt.allocPrint(a, "td{d} {s}: the mesh within {d} mm needs more than {d} grid points. {d} is the {s} budget", .{ td, nurbs_nodes.reason(err), cx.face_tol, limit, limit, @tagName(budget) }),
             error.PieceLimit, error.PointLimit, error.RecordLimit => try std.fmt.allocPrint(a, "td{d} {s}: nurbs_nodes.Limits holds {d} pieces, {d} points per net and {d} records", .{ td, nurbs_nodes.reason(err), lim.max_pieces, lim.max_points, lim.max_records }),
             else => try std.fmt.allocPrint(a, "td{d} {s}", .{ td, nurbs_nodes.reason(err) }),
         };
@@ -3157,7 +3160,7 @@ pub const Complete = struct {
     /// With a meshed face `dev` is the largest `Mesh.deviation`, so `finish` gives the row its
     /// world occurrences.
     pub fn surfaces(cx: *Complete, w: anytype, ci: u32, e: Edge, lw: i16, owner: u32, note: *[]const u8, dev: *?f64) !usize {
-        var r = try readBSurfaces(cx.gpa, cx.stream, cx.tree, e.off, cx.k, &cx.surface_left, false) orelse return 0;
+        var r = try readBSurfaces(cx.gpa, cx.stream, cx.tree, e.off, cx.k, cx.face_tol, &cx.surface_left, false) orelse return 0;
         defer r.deinit(cx.gpa);
         if (r.faces.items.len == 0) return 0;
         const a = cx.arena.allocator();
@@ -3174,7 +3177,7 @@ pub const Complete = struct {
         var dropped: usize = 0;
         for (r.faces.items) |f| {
             if (f.budget) |b| {
-                try cx.diags.append(cx.gpa, try bsurfBudgetDiag(a, cx.tree.off[ci], cx.tree.td[ci], f.face, f.limit, b));
+                try cx.diags.append(cx.gpa, try bsurfBudgetDiag(a, cx.tree.off[ci], cx.tree.td[ci], f.face, cx.face_tol, f.limit, b));
                 budget += 1;
                 continue;
             }
@@ -5908,6 +5911,13 @@ test "classLayerRecord: a class name over 64 characters finds its layer, whose n
     try std.testing.expectEqual(@as(?usize, null), classLayerRecord(&stream, &.{0}, &classes, "Other"));
 }
 
+/// The tolerance in mm of the B-surface, NURBS and XT face meshes: `acis_off_face_tol` with
+/// `--vw-acis=0` (`acis` false), where Vectorworks writes such faces as 3DFACEs, else
+/// `bsurf_mesh_tol`.
+pub fn faceTol(acis: bool) f64 {
+    return if (acis) bsurf_mesh_tol else acis_off_face_tol;
+}
+
 fn exportDxf(gpa: Allocator, io: Io, out: *Out, d: []const u8, outpath: []const u8, opts: PointOptions, incomplete: *?anyerror) anyerror!void {
     // The geometry is read from the decoded tree, not guessed from double runs, so
     // none of the run filters apply any more. The rest of the parameters stay because
@@ -6372,6 +6382,7 @@ fn exportDxf(gpa: Allocator, io: Io, out: *Out, d: []const u8, outpath: []const 
         .omit_hidden = opts.omit_hidden_classes or (!opts.keep_hidden and !freeze_hidden),
         .omit_hidden_layers = !opts.keep_hidden,
         .freeze_hidden = freeze_hidden,
+        .face_tol = faceTol(opts.acis),
         .colours = findColourTable(stream),
         .spline_solids = opts.spline_solids,
         .sheet_active = active_sheet_scale != null,

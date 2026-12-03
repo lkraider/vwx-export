@@ -61,7 +61,9 @@ describes the output:
 - the layers, including the off layers for hidden content;
 - the blocks;
 - each entity type;
-- the modes, such as `--match-vectorworks`, which leaves out what Vectorworks' own export leaves out;
+- the modes, such as `--match-vectorworks`, which leaves out what Vectorworks' own export leaves out, and
+  `--vw-acis=0`, which writes curved faces as 3DFACEs within 0.1 mm of the surface, as Vectorworks' facets are
+  (the default export meshes within 0.01 mm);
 - the report.
 
 `vwx-export help` lists every command and option. The other commands read a document without converting it:

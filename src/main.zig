@@ -277,6 +277,7 @@ pub const linetype_gen = placement.linetype_gen;
 pub const matchSolidPen = placement.matchSolidPen;
 pub const mesh_document_entries = placement.mesh_document_entries;
 pub const mesh_polyface_tol = placement.mesh_polyface_tol;
+pub const acis_off_face_tol = placement.acis_off_face_tol;
 pub const model_world = placement.model_world;
 pub const nurbs_flat_tol = placement.nurbs_flat_tol;
 pub const onLine = placement.onLine;
@@ -309,6 +310,7 @@ pub const writePolyface = placement.writePolyface;
 pub const writePolyline = placement.writePolyline;
 pub const writeTables = placement.writeTables;
 pub const xtSabReason = placement.xtSabReason;
+pub const faceTol = complete_export.faceTol;
 pub const Complete = complete_export.Complete;
 pub const GroupBlock = complete_export.GroupBlock;
 pub const LayerUcs = complete_export.LayerUcs;
@@ -584,7 +586,7 @@ pub const Allocator = std.mem.Allocator;
 pub const ArrayList = std.ArrayList;
 
 /// The release version. It equals `.version` in build.zig.zon, which a test checks.
-pub const version = "0.2.0";
+pub const version = "0.3.0";
 
 const usage_text =
     \\vwx-export — Vectorworks (.vwx) inspector and DXF exporter

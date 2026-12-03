@@ -120,16 +120,17 @@ VIEWPORT and WIPEOUT. Inside blocks it also writes MESH.
   - A body the spline writer declines takes a faceted path, and its stderr row gives the reason:
     - a faceted 3DSOLID through the cached facets Vectorworks stores;
     - the cached wire (its edges only);
-    - polyface meshes of its B-surface faces, within 0.01 mm of the surface and under a point budget.
+    - polyface meshes of its B-surface faces, within 0.01 mm of the surface (0.1 mm with `--vw-acis=0`) and
+      under a point budget.
   - `--no-spline-solids` sends every curved body to the faceted path. `--vw-acis=0` writes each face of
     a faceted solid as a 3DFACE, with two cases for a CSG body with no cached facets. When the B-surface
     mesher refuses every curved face of the body, the faceted path would write only its edges. The body
     then stays an exact 3DSOLID, if the spline writer reads it (`nurbs.loft.closed`, a lofted surface). A
     body whose curved faces are not B-surfaces, a solid of planes and spheres (`solid.csg.add`), is meshed
-    from its XT body, its triangles within 0.01 mm of the face's surface, and written as 3DFACEs with its loops
-    drawn, in place of its edges; its stderr row has the representation `xt_faces` (`src/sab_mesh.zig`). Where a
-    sphere face is cut by a plane, its triangles reached up to 0.034 mm past the cut in the measured cases
-    (`solid.csg.intersect`, `solid.csg.subtract`).
+    from its XT body within 0.1 mm and written as 3DFACEs with its loops drawn, in place of its edges; its stderr
+    row has the representation `xt_faces` (`src/sab_mesh.zig`). Each edge is sampled until the straight (u, v)
+    segment between two of its points stays within 0.1 mm of the edge on every curved face that uses it, so the
+    triangles of a sphere face cut by a plane stay within 0.1 mm of the cut.
 - **Meshes.** A mesh object (type 40) is one MESH with its stored vertices and faces in stored order
   (`src/mesh.zig`).
 
