@@ -98,7 +98,7 @@ class Dwg:
         self.path = path
         src = _dwg_to_json(path)
         try:
-            with open(src) as fh:
+            with open(src, encoding="utf-8") as fh:
                 self.doc = json.load(fh)
         except ValueError:
             # A cache file that does not parse, such as the empty one an older dwgref.py left
@@ -107,7 +107,7 @@ class Dwg:
             # and its error is reported as it is.
             if src != _dwg_json_path(path):
                 raise
-            with open(_dwg_json_build(path)) as fh:
+            with open(_dwg_json_build(path), encoding="utf-8") as fh:
                 self.doc = json.load(fh)
         self.objects = self.doc["OBJECTS"]
         self.by_handle = {}

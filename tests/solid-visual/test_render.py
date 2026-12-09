@@ -139,7 +139,7 @@ def main(scratch):
     r = write(scratch, "frame-ref", [("R%d" % k, "0", sab.body(to_ref(vs), fs)) for k, (vs, fs) in enumerate(boxes)])
     frames = os.path.join(scratch, "frames.tsv")
     m = [mt[j][i] for i in range(3) for j in range(3)]
-    with open(frames, "w") as fh:
+    with open(frames, "w", encoding="utf-8") as fh:
         fh.write("Furn\tm=%s\tt=%s\n" % (",".join(repr(x) for x in m), ",".join(repr(x) for x in t)))
     p, c = run(scratch, "frame", o, r, ["--frames", frames])
     check("layer frame fitted and matching the frame file",

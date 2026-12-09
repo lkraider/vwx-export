@@ -110,7 +110,7 @@ def write_dxf(path, ents, insunits=None):
     body = ["0", "SECTION", "2", "HEADER", *hdr, "0", "ENDSEC",
             "0", "SECTION", "2", "ENTITIES", *[x for e in ents for x in e],
             "0", "ENDSEC", "0", "EOF"]
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(body) + "\n")
 
 
@@ -184,7 +184,7 @@ class Doc:
         return i
 
     def write(self, path):
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             json.dump({"OBJECTS": self.objs}, f, indent=1)
 
 

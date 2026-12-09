@@ -2169,7 +2169,7 @@ const hidden_sources = [_][]const u8{ "layer", "class", "layer_class" };
 const class_sources = [_][]const u8{ "class", "layer_class" };
 /// The diagnostic codes of src/export_report.zig `Code`. A code outside this list fails, so a new
 /// code needs a check here before an export may write it.
-const diag_codes = [_][]const u8{ "recursive_block", "missing_ref", "nonfinite_transform", "degenerate_transform", "unrepresentable_transform", "invalid_scale", "malformed_node", "saturated", "view_visibility_undecoded", "class_visibility_unknown", "insert_cycle", "b_surface_refused", "b_surface_mesh_budget", "mesh_budget", "empty_target", "unsupported_graphic", "declined_2d", "spline_solid_declined", "vw2008_layers", "vw2008_unread" };
+const diag_codes = [_][]const u8{ "recursive_block", "missing_ref", "nonfinite_transform", "degenerate_transform", "unrepresentable_transform", "invalid_scale", "malformed_node", "saturated", "view_visibility_undecoded", "class_visibility_unknown", "layer_visibility_unknown", "insert_cycle", "b_surface_refused", "b_surface_mesh_budget", "mesh_budget", "empty_target", "unsupported_graphic", "declined_2d", "spline_solid_declined", "vw2008_unread", "approximated_2d" };
 /// Codes about the whole document. Their rows carry source_offset 0 and node_type 0.
 const document_codes = [_][]const u8{"view_visibility_undecoded"};
 /// The `class_visibility.reason` codes of src/class_visibility.zig at bd3ab5c6.
@@ -4525,6 +4525,11 @@ pub fn checkDiagnostics(a: Allocator, r: *Report, text: []const u8, census: ?*Ce
                         }
                     }
                 };
+            } else if (is.eq(dcode, "layer_visibility_unknown")) {
+                if (dtd != null and dtd.? != 31) try r.fail("diagnostic layer_visibility_unknown at {d}: node_type {d} is not the td31 layer record", .{ off0, dtd.? });
+                if (dr != .null) try r.fail("diagnostic layer_visibility_unknown at {d}: reason is set", .{off0});
+                if (!std.mem.startsWith(u8, detail, "layer ") or std.mem.indexOf(u8, detail, "+268 holds ") == null or std.mem.indexOf(u8, detail, "; treated as visible") == null)
+                    try r.fail("diagnostic layer_visibility_unknown at {d}: the detail does not name the layer, its +268 value, and that it is treated as visible", .{off0});
             } else if (is.eq(dcode, "mesh_budget") and dtd != null and (dtd.? == nc.curve_td or dtd.? == nc.surface_td)) {
                 // src/complete_export.zig `Complete.nurbsRefuse` and `Complete.trimRow` write the row detail.
                 if (try nurbsBudgetWhy(a, dtd.?, detail, if (src) |sr| sr.stream else null, off0)) |why| try r.fail("diagnostic mesh_budget at {d}: td{d} detail '{s}': {s}", .{ off0, dtd.?, detail[0..@min(detail.len, 80)], why });
@@ -4626,6 +4631,10 @@ pub fn checkDiagnostics(a: Allocator, r: *Report, text: []const u8, census: ?*Ce
             } else if (is.eq(dcode, "spline_solid_declined")) {
                 if (dtd != null and dtd.? != 24) try r.fail("diagnostic spline_solid_declined at {d}: node_type {d} is not a td24 extrude", .{ off0, dtd.? });
                 if (dr != .null) try r.fail("diagnostic spline_solid_declined at {d}: reason '{s}', and the export writes reason null", .{ off0, dreason orelse "?" });
+            } else if (is.eq(dcode, "approximated_2d")) {
+                if (dtd != null and dtd.? != 21) try r.fail("diagnostic approximated_2d at {d}: node_type {d} is not a td21 polyline", .{ off0, dtd.? });
+                if (dr != .null) try r.fail("diagnostic approximated_2d at {d}: reason '{s}', and the export writes reason null", .{ off0, dreason orelse "?" });
+                if (!is.eq(detail, "curve_as_corners")) try r.fail("diagnostic approximated_2d at {d}: detail '{s}' is not curve_as_corners", .{ off0, detail[0..@min(detail.len, 40)] });
             } else if (is.eq(dcode, "b_surface_refused") or is.eq(dcode, "b_surface_mesh_budget")) {
                 if (dtd != null and !csgOwner(dtd.?)) try r.fail("diagnostic {s} at {d}: node_type {d} is not a td84 CSG owner or td34 sweep", .{ dcode, off0, dtd.? });
                 if (census) |c| if (c.owners.get(off0) == null) try r.fail("diagnostic {s} at {d}: the census holds no outer owner at this offset", .{ dcode, off0 });
@@ -4699,9 +4708,17 @@ pub fn checkDiagnostics(a: Allocator, r: *Report, text: []const u8, census: ?*Ce
             if (isOuterType(td)) try r.fail("graphic row at {d}: td {d} is an outer 3D type", .{ off, td });
             if (outer != null) try r.fail("graphic row at {d}: the census holds this offset as an outer 3D owner", .{off});
             // A td9 point has a POINT writer. Its axis order is unverified, so its reason is missing_decoder.
+            // A td14 image that no walk reaches is unreached with reason null and an unreachedDetail.
             if (td == 9) {
                 if (!std.mem.eql(u8, status, "omitted") or reason == null or !std.mem.eql(u8, reason.?, "missing_decoder"))
                     try r.fail("graphic row at {d}: status '{s}' reason '{s}', and a td9 graphic row is omitted with missing_decoder", .{ off, status, reason orelse "null" });
+            } else if (td == 14 and std.mem.eql(u8, status, "unreached")) {
+                if (reason != null)
+                    try r.fail("graphic row at {d}: unreached td14 with reason '{s}'", .{ off, reason.? });
+                if (pl != .integer or pl.integer != 0)
+                    try r.fail("graphic row at {d}: unreached td14, and placements is not 0", .{off});
+                if (detail == null or unreachedDetail(detail.?) == null)
+                    try r.fail("graphic row at {d}: unreached td14 detail '{s}' is not an unreachedDetail", .{ off, detail orelse "null" });
             } else if (!std.mem.eql(u8, status, "omitted") or reason == null or !std.mem.eql(u8, reason.?, "missing_dxf_mapping"))
                 try r.fail("graphic row at {d}: status '{s}' reason '{s}', and a graphic row is omitted with missing_dxf_mapping", .{ off, status, reason orelse "null" });
             if (detail == null or detail.?.len == 0) try r.fail("graphic row at {d}: no detail code", .{off});
@@ -5307,7 +5324,8 @@ pub fn main(init: std.process.Init) !void {
     var arena_state = std.heap.ArenaAllocator.init(init.gpa);
     defer arena_state.deinit();
     const a = arena_state.allocator();
-    var args = std.process.Args.Iterator.init(init.minimal.args);
+    // Windows has no argument iterator without an allocator.
+    var args = try std.process.Args.Iterator.initAllocator(init.minimal.args, a);
     defer args.deinit();
     _ = args.next();
     var doc: []const u8 = "doc";

@@ -78,7 +78,6 @@ pub const H_WIPEOUT_VARS = writer2d.H_WIPEOUT_VARS;
 pub const HandleGen = writer2d.HandleGen;
 pub const Images = writer2d.Images;
 pub const LayerRule = writer2d.LayerRule;
-pub const MaskScope = writer2d.MaskScope;
 pub const Pen = writer2d.Pen;
 pub const Prism = writer2d.Prism;
 pub const PrismDecline = writer2d.PrismDecline;
@@ -93,6 +92,7 @@ pub const addrOf = writer2d.addrOf;
 pub const arcGeom = writer2d.arcGeom;
 pub const bboxGrow = writer2d.bboxGrow;
 pub const bboxGrowBox = writer2d.bboxGrowBox;
+pub const bitmapPattern = writer2d.bitmapPattern;
 pub const bezierSpline = writer2d.bezierSpline;
 pub const box3Grow = writer2d.box3Grow;
 pub const boxCenter = writer2d.boxCenter;
@@ -104,13 +104,16 @@ pub const class_def_node = writer2d.class_def_node;
 pub const composite_node = writer2d.composite_node;
 pub const coord = writer2d.coord;
 pub const cropCircle = writer2d.cropCircle;
+pub const cropBox = writer2d.cropBox;
 pub const cropPixel = writer2d.cropPixel;
 pub const cropPoint = writer2d.cropPoint;
 pub const crop_points = writer2d.crop_points;
 pub const cross3 = writer2d.cross3;
 pub const csgDirectory = writer2d.csgDirectory;
 pub const csgResult = writer2d.csgResult;
+pub const csgXtStop = writer2d.csgXtStop;
 pub const cubicSpline = writer2d.cubicSpline;
+pub const openCubicSpline = writer2d.openCubicSpline;
 pub const decodeBody = writer2d.decodeBody;
 pub const decodeBodyLayout = writer2d.decodeBodyLayout;
 pub const dist3 = writer2d.dist3;
@@ -120,6 +123,9 @@ pub const edgeLess = writer2d.edgeLess;
 pub const emitGradientHatch = writer2d.emitGradientHatch;
 pub const emitHatch = writer2d.emitHatch;
 pub const emitHatchHoles = writer2d.emitHatchHoles;
+pub const emitHatchIn = writer2d.emitHatchIn;
+pub const boxPlane = writer2d.boxPlane;
+pub const tiltedFrameAt = writer2d.tiltedFrameAt;
 pub const emitImage = writer2d.emitImage;
 pub const emitNode = writer2d.emitNode;
 pub const emitSolid = writer2d.emitSolid;
@@ -130,6 +136,7 @@ pub const endMarkers = writer2d.endMarkers;
 pub const extAdd = writer2d.extAdd;
 pub const extrudeSab = writer2d.extrudeSab;
 pub const fillOutline = writer2d.fillOutline;
+pub const holeRing = writer2d.holeRing;
 pub const fillResource = writer2d.fillResource;
 pub const fill_transform_node = writer2d.fill_transform_node;
 pub const findColourTable = writer2d.findColourTable;
@@ -167,7 +174,7 @@ pub const nearestAci = writer2d.nearestAci;
 pub const nodeFill = writer2d.nodeFill;
 pub const nodeLineweight = writer2d.nodeLineweight;
 pub const nodePen = writer2d.nodePen;
-pub const openPolylineSpline = writer2d.openPolylineSpline;
+pub const polylineSpanSpline = writer2d.polylineSpanSpline;
 pub const penAt = writer2d.penAt;
 pub const penIndex = writer2d.penIndex;
 pub const planeFrameAt = writer2d.planeFrameAt;
@@ -176,6 +183,7 @@ pub const polylineArcs = writer2d.polylineArcs;
 pub const polylineClosed = writer2d.polylineClosed;
 pub const prismFaces = writer2d.prismFaces;
 pub const prismFromLattice = writer2d.prismFromLattice;
+pub const sweepLatticeCells = writer2d.sweepLatticeCells;
 pub const rawLineweight = writer2d.rawLineweight;
 pub const readCsg = writer2d.readCsg;
 pub const readCsgWire = writer2d.readCsgWire;
@@ -202,11 +210,13 @@ pub const unit3 = writer2d.unit3;
 pub const unstroked = writer2d.unstroked;
 pub const unstrokedLine = writer2d.unstrokedLine;
 pub const weightless = writer2d.weightless;
+pub const white_pattern_fill = writer2d.white_pattern_fill;
 pub const utf8Prefix = writer2d.utf8Prefix;
 pub const vertexByte = writer2d.vertexByte;
 pub const verticesInHeaderBox = writer2d.verticesInHeaderBox;
 pub const vt_corner = writer2d.vt_corner;
 pub const vt_cubic = writer2d.vt_cubic;
+pub const vt_bezier = writer2d.vt_bezier;
 pub const vt_radius = writer2d.vt_radius;
 pub const writeClasses = writer2d.writeClasses;
 pub const writeEndMarkers = writer2d.writeEndMarkers;
@@ -259,6 +269,7 @@ pub const det3 = placement.det3;
 pub const emit3dSolidPen = placement.emit3dSolidPen;
 pub const emitBlockCurve = placement.emitBlockCurve;
 pub const emitBlockHatch = placement.emitBlockHatch;
+pub const blockGradient = placement.blockGradient;
 pub const emitBlockMask = placement.emitBlockMask;
 pub const emitBlockRoundedRect = placement.emitBlockRoundedRect;
 pub const emitLwPolyline = placement.emitLwPolyline;
@@ -308,6 +319,7 @@ pub const writeObjects = placement.writeObjects;
 pub const writePaperViewport = placement.writePaperViewport;
 pub const writePolyface = placement.writePolyface;
 pub const writePolyline = placement.writePolyline;
+pub const writeExtrusion = placement.writeExtrusion;
 pub const writeTables = placement.writeTables;
 pub const xtSabReason = placement.xtSabReason;
 pub const faceTol = complete_export.faceTol;
@@ -343,6 +355,7 @@ pub const hatchPageUnits = complete_export.hatchPageUnits;
 pub const hatch_def_node = complete_export.hatch_def_node;
 pub const holeContour = complete_export.holeContour;
 pub const holeOutlines = complete_export.holeOutlines;
+pub const OwnedPolygons = complete_export.OwnedPolygons;
 pub const instanceTarget = complete_export.instanceTarget;
 pub const keepsPlan = complete_export.keepsPlan;
 pub const nameGroups = complete_export.nameGroups;
@@ -442,10 +455,12 @@ pub const findDoubleRuns = vwx_container.findDoubleRuns;
 pub const findLayerName = vwx_container.findLayerName;
 pub const findVersionToken = vwx_container.findVersionToken;
 pub const layerZAt = vwx_container.layerZAt;
+pub const layerHidden = vwx_container.layerHidden;
+pub const pascalLayerUnknownVisibility = vwx_container.pascalLayerUnknownVisibility;
 pub const layer_hidden_at = vwx_container.layer_hidden_at;
 pub const layer_kind_before_name = vwx_container.layer_kind_before_name;
 pub const layer_name_offsets = vwx_container.layer_name_offsets;
-pub const layer_scale_at = vwx_container.layer_scale_at;
+pub const layerScale = vwx_container.layerScale;
 pub const layer_z_before_name = vwx_container.layer_z_before_name;
 pub const min_node_size = vwx_container.min_node_size;
 pub const normaliseLayout = vwx_container.normaliseLayout;
@@ -478,6 +493,9 @@ pub const wallInlineRepeat = node_tree.wallInlineRepeat;
 pub const wallLineWrapper = node_tree.wallLineWrapper;
 pub const wallMask = node_tree.wallMask;
 pub const wallOutline = node_tree.wallOutline;
+pub const wallPatternHatch = node_tree.wallPatternHatch;
+pub const wallComponent = node_tree.wallComponent;
+pub const WallPiece = node_tree.WallPiece;
 pub const wallPatternSolid = node_tree.wallPatternSolid;
 pub const wallWeightless = node_tree.wallWeightless;
 pub const SolidHead = solid_inspect.SolidHead;
@@ -586,20 +604,86 @@ pub const Allocator = std.mem.Allocator;
 pub const ArrayList = std.ArrayList;
 
 /// The release version. It equals `.version` in build.zig.zon, which a test checks.
-pub const version = "0.3.0";
+pub const version = "0.4.0";
 
-const usage_text =
+const short_usage =
     \\vwx-export — Vectorworks (.vwx) inspector and DXF exporter
     \\
     \\usage: vwx-export <command> <file.vwx> [args]
-    \\       vwx-export --version     print the version
+    \\       vwx-export <command> --help   the command's arguments, output and exit status
+    \\       vwx-export --version          print the version
     \\
     \\commands:
-    \\  info     <file>            header fields + content inventory
-    \\  strings  <file>            dump document strings (UTF-16 + ASCII)
-    \\  media    <file> <outdir>   extract embedded PNG resources
-    \\  points   <file> <out.obj>  extract embedded 3D double arrays as OBJ
-    \\  dxf      <file> <out.dxf> [--match-vectorworks] [--omit-hidden-classes]
+    \\  info     <file>               header fields + content inventory
+    \\  strings  <file>               dump document strings (UTF-16 + ASCII)
+    \\  media    <file> <outdir>      extract embedded PNG resources
+    \\  points   <file> <out.obj>     extract embedded 3D double arrays as OBJ
+    \\  dxf      <file> <out.dxf>     write the document as DXF (AC1032, AutoCAD 2018)
+    \\  sections <file>               container envelope, records, fields, coverage
+    \\  decode   <file>               decode the body: Snappy chain, trees, nodes
+    \\  visible  <file>               drawable nodes on design layers
+    \\  solid    <file>               read-only solid owner report or placement census
+    \\  audit    <ours.dxf|file.vwx>  counts, blocks, colours, lineweights and digests of a DXF
+    \\  diff     <ours.dxf> <ref.dxf> what a viewer sees in ours against the reference
+    \\  digests  <file.dxf>           a digest of the geometry and a check of its SOLIDs
+    \\
+    \\exit status: 0 the whole input was read, 1 the command could not run, 2 the input is
+    \\incomplete (`vwx-export <command> --help` gives the detail).
+    \\
+;
+
+/// The text after each `vwx-export <command> --help`: exit status and timings.
+const help_footer =
+    \\
+    \\exit status, the same for every command:
+    \\  0  the command read the whole input. The objects that `dxf` leaves out or
+    \\     approximates are rows on stderr and do not change the status.
+    \\  1  the command could not run: bad arguments, an unreadable path, a file too
+    \\     small to be a document, or a document the command cannot handle.
+    \\  2  the input is incomplete. The file is not the length its header declares
+    \\     at 0x54, or, for `decode` and `dxf`, the Snappy chain does not reach the
+    \\     end of the file, the node chain does not end at the end of the body, or
+    \\     the node lists do not open and close in pairs; or, for `dxf`, a node names
+    \\     an address that its own owner chain holds.
+    \\     The output that was written stays on disk and is partial.
+    \\`info`, `sections`, `strings`, `media` and `points` do not decode the body, so
+    \\for them only the length decides 2. A file below 0x58 bytes exits 1 from `info`,
+    \\`decode`, `points` and `dxf`. `strings` and `media` exit 0 on it, and
+    \\`sections` exits 0 on it from 24 bytes.
+    \\A command that runs to its end prints a `timings` block on stderr; `--help`,
+    \\a usage error and an error that stops the command before its end print none.
+    \\
+;
+
+const help_info =
+    \\usage: vwx-export info <file>            header fields + content inventory
+    \\
+++ help_footer;
+
+const help_strings =
+    \\usage: vwx-export strings <file>            dump document strings (UTF-16 + ASCII)
+    \\
+++ help_footer;
+
+const help_media =
+    \\usage: vwx-export media <file> <outdir>   extract embedded PNG resources
+    \\
+++ help_footer;
+
+const help_points =
+    \\usage: vwx-export points <file> <out.obj>  extract embedded 3D double arrays as OBJ
+    \\
+    \\options for `points`:
+    \\  --all          also emit unit-scale arrays (normals / uv, usually noise)
+    \\  --no-lines     emit vertices only, no connecting line strips
+    \\  --min-run=N    minimum run of consecutive doubles to consider (default 64)
+    \\  --max-extent=N reject runs with a larger bounding box (default 20000)
+    \\  --max-step=N   reject runs whose points are mostly further apart (default 5)
+    \\
+++ help_footer;
+
+const help_dxf =
+    \\usage: vwx-export dxf <file> <out.dxf> [--match-vectorworks] [--omit-hidden-classes]
     \\           [--hide-class=NAME]... [--hide-class-ref=N]... [--classes-as-layers]
     \\           [--no-spline-solids] [--vw-<option>=<value>]...
     \\                             write every design layer, symbol and plug-in it reaches
@@ -656,31 +740,57 @@ const usage_text =
     \\                             objects of hidden classes on their class layer,
     \\                             frozen. The dialog disables it with layers-from=layers,
     \\                             so invisible-classes=0 gives the same output.
-    \\                             Four other values work. fills=0 writes no WIPEOUT and
+    \\                             Five other values work. fills=0 writes no WIPEOUT and
     \\                             no HATCH. records=0 writes no ATTRIB. acis=0, with or
     \\                             without --match-vectorworks, writes every curved solid
     \\                             faceted and each face of a faceted solid as a 3DFACE.
     \\                             export=current-layer: with a sheet layer active at
     \\                             save, $EXTMIN and $EXTMAX are that sheet's page.
+    \\                             export=all-design writes every design layer, saved-hidden
+    \\                             design layers included, as a visible DXF layer.
+    \\                             export=current-layer and export=all-design cannot be
+    \\                             used together.
     \\                             Viewports, plug-ins and worksheets stay as saved
-    \\  sections <file>            container envelope, records, fields, coverage
-    \\  decode   <file>            decode the body: Snappy chain, trees, nodes
-    \\  visible  <file> [--count]  drawable nodes on design layers; --count prints the number
-    \\  solid    <file> [--at=OFF]... [--ref=N]... [--td=24|84]... [--limit=N]
-    \\           [--schema=vwx-census/1]
-    \\                             read-only solid owner report, JSON Lines, schema vwx-solid/1,
-    \\                             or the placement census of the selected outer owners
-    \\  audit    <ours.dxf|file.vwx> [--ref=<ref.dxf>] [--check] [--json] [--only=lw]
-    \\                             counts, blocks, colours, lineweights, attributes, arcs,
-    \\                             extents and digests of one DXF in one pass
-    \\  diff     <ours.dxf> <ref.dxf> [--check] [--deficit=<file>]
-    \\                             what a viewer sees in ours against the reference: entities
-    \\                             per type and layer, and artifacts (outside the extent,
-    \\                             degenerate, families or layers the reference lacks)
-    \\  digests  <file.dxf> [--geom|--solid] [--rows=ours|ref]
-    \\                             a short deterministic digest of the geometry, then a check
-    \\                             of the SOLID entities (self-crossing ones fail); --rows
-    \\                             prints the rows `audit` digests for that side
+    \\
+    \\`dxf` output is an AutoCAD AC1032 (2018) DXF, in the document's own unit, on
+    \\one layer per design layer of the document. docs/DXF.md lists the entity types
+    \\it writes and the layer rules. Convert it to DWG, AutoCAD's native format, with
+    \\LibreDWG (https://www.gnu.org/software/libredwg/):
+    \\  dxf2dwg -y -o out.dwg out.dxf
+    \\
+    \\AC1032 rather than R12 is a measured requirement, not a preference: LibreDWG's
+    \\importer writes a DWG its own reader cannot open from an R12 input, and a correct
+    \\one from this dialect.
+    \\
+    \\options for `dxf`:
+    \\  --unit=U       write in U instead of the document's own unit. Accepts mm,
+    \\                 cm, m, in, ft. Rarely needed: the header carries the
+    \\                 document's unit (unitsPerInch and a name, at 0x1ac), and
+    \\                 that is the default. The DWG export unit is a separate
+    \\                 export option the file does not record - a document in
+    \\                 millimetres can have its reference in centimetres - so
+    \\                 the flag exists for when the two differ. $INSUNITS is
+    \\                 written from whichever is used, so the header always
+    \\                 matches the coordinates.
+    \\  --text-ascent=R  the text ascent as a fraction of the text size; it places
+    \\                 each text's insertion point. The default, 0.900, fits the
+    \\                 DXF of Vectorworks 2027; some documents fit 0.905.
+    \\  --spline-solids  the default: writes curved solids as 3DSOLIDs on spline faces again
+    \\                 after --no-spline-solids.
+    \\
+++ help_footer;
+
+const help_sections =
+    \\usage: vwx-export sections <file>            container envelope, records, fields, coverage
+    \\
+    \\`sections` reports offsets and sizes the container states about itself, plus
+    \\every bitmap attribute field located by template, and it prints the number of
+    \\bytes it could NOT classify. Use `--list` to list the fields.
+    \\
+++ help_footer;
+
+const help_decode =
+    \\usage: vwx-export decode <file>            decode the body: Snappy chain, trees, nodes
     \\
     \\`decode` decodes the document body and reports what it can prove about it. From
     \\`preamble + record 1` to EOF the body is a chain of u32-prefixed raw Snappy
@@ -698,35 +808,19 @@ const usage_text =
     \\Use `--list` to list the layers and the first trees, or `--dump=<out>` to write
     \\the decoded node stream to a file. The dump is what makes the exporter
     \\diagnosable: attribution questions are questions about offsets in that stream.
-    \\Every command prints a `timings` block on stderr, always.
-    \\  help
     \\
-    \\`dxf` output is an AutoCAD AC1032 (2018) DXF, in the document's own unit, on
-    \\one layer per design layer of the document. docs/DXF.md lists the entity types
-    \\it writes and the layer rules. Convert it to DWG, AutoCAD's native format, with
-    \\LibreDWG (https://www.gnu.org/software/libredwg/):
-    \\  dxf2dwg -y -o out.dwg out.dxf
+++ help_footer;
+
+const help_visible =
+    \\usage: vwx-export visible <file> [--count]  drawable nodes on design layers; --count prints the number
     \\
-    \\AC1032 rather than R12 is a measured requirement, not a preference: LibreDWG's
-    \\importer writes a DWG its own reader cannot open from an R12 input, and a correct
-    \\one from this dialect.
-    \\
-    \\`sections` reports offsets and sizes the container states about itself, plus
-    \\every bitmap attribute field located by template, and it prints the number of
-    \\bytes it could NOT classify. Use `--list` to list the fields.
-    \\options for `dxf`:
-    \\  --unit=U       write in U instead of the document's own unit. Accepts mm,
-    \\                 cm, m, in, ft. Rarely needed: the header carries the
-    \\                 document's unit (unitsPerInch and a name, at 0x1ac), and
-    \\                 that is the default. The DWG export unit is a separate
-    \\                 export option the file does not record - a document in
-    \\                 millimetres can have its reference in centimetres - so
-    \\                 the flag exists for when the two differ. $INSUNITS is
-    \\                 written from whichever is used, so the header always
-    \\                 matches the coordinates.
-    \\  --text-ascent=R  the text ascent as a fraction of the text size; it places
-    \\                 each text's insertion point. The default, 0.900, fits the
-    \\                 DXF of Vectorworks 2027; some documents fit 0.905.
+++ help_footer;
+
+const help_solid =
+    \\usage: vwx-export solid <file> [--at=OFF]... [--ref=N]... [--td=24|84]... [--limit=N]
+    \\           [--schema=vwx-census/1]
+    \\                             read-only solid owner report, JSON Lines, schema vwx-solid/1,
+    \\                             or the placement census of the selected outer owners
     \\
     \\`solid` runs the export's own tree and decoders (`parseTree`, `readPrism`, `readCsg`,
     \\`csgDirectory`, `readCsgWire`) on selected nodes and writes nothing to disk.
@@ -787,30 +881,38 @@ const usage_text =
     \\2^64 - 1, missing_ref, cycle, malformed) writes the three counts as null. Exit 1 also
     \\when the stream has no reference list (td33).
     \\
-    \\options for `points`:
-    \\  --all          also emit unit-scale arrays (normals / uv, usually noise)
-    \\  --no-lines     emit vertices only, no connecting line strips
-    \\  --min-run=N    minimum run of consecutive doubles to consider (default 64)
-    \\  --max-extent=N reject runs with a larger bounding box (default 20000)
-    \\  --max-step=N   reject runs whose points are mostly further apart (default 5)
+++ help_footer;
+
+const help_audit =
+    \\usage: vwx-export audit <ours.dxf|file.vwx> [--ref=<ref.dxf>] [--check] [--json] [--only=lw]
+    \\                             counts, blocks, colours, lineweights, attributes, arcs,
+    \\                             extents and digests of one DXF in one pass
     \\
-    \\exit status, the same for every command:
-    \\  0  the command read the whole input. The objects that `dxf` leaves out or
-    \\     approximates are rows on stderr and do not change the status.
-    \\  1  the command could not run: bad arguments, an unreadable path, a file too
-    \\     small to be a document, or a document the command cannot handle.
-    \\  2  the input is incomplete. The file is not the length its header declares
-    \\     at 0x54, or, for `decode` and `dxf`, the Snappy chain does not reach the
-    \\     end of the file, the node chain does not end at the end of the body, or
-    \\     the node lists do not open and close in pairs; or, for `dxf`, a node names
-    \\     an address that its own owner chain holds.
-    \\     The output that was written stays on disk and is partial.
-    \\`info`, `sections`, `strings`, `media` and `points` do not decode the body, so
-    \\for them only the length decides 2. A file below 0x58 bytes exits 1 from `info`,
-    \\`decode`, `points` and `dxf`. `strings` and `media` exit 0 on it, and
-    \\`sections` exits 0 on it from 24 bytes.
+++ help_footer;
+
+const help_diff =
+    \\usage: vwx-export diff <ours.dxf> <ref.dxf> [--check] [--deficit=<file>]
+    \\                             what a viewer sees in ours against the reference: entities
+    \\                             per type and layer, and artifacts (outside the extent,
+    \\                             degenerate, families or layers the reference lacks)
     \\
-;
+++ help_footer;
+
+const help_digests =
+    \\usage: vwx-export digests <file.dxf> [--geom|--solid] [--rows=ours|ref]
+    \\                             a short deterministic digest of the geometry, then a check
+    \\                             of the SOLID entities (self-crossing ones fail); --rows
+    \\                             prints the rows `audit` digests for that side
+    \\
+++ help_footer;
+
+/// The help of a known command (`knownCommand`).
+fn commandHelp(cmd: []const u8) []const u8 {
+    inline for (.{ "info", "strings", "media", "points", "dxf", "sections", "decode", "visible", "solid", "audit", "diff", "digests" }) |c| {
+        if (std.mem.eql(u8, cmd, c)) return @field(@This(), "help_" ++ c);
+    }
+    return short_usage;
+}
 
 pub fn main(init: std.process.Init) !void {
     run(init) catch |err| {
@@ -843,6 +945,7 @@ fn describe(err: anyerror, path: []const u8, buf: []u8) []const u8 {
         error.AccessDenied => if (path.len > 0) std.fmt.bufPrint(buf, "{s}: permission denied", .{path}) catch "permission denied" else "permission denied",
         error.IsDir => if (path.len > 0) std.fmt.bufPrint(buf, "{s}: is a directory", .{path}) catch "is a directory" else "is a directory",
         error.NotDir => if (path.len > 0) std.fmt.bufPrint(buf, "{s}: not a directory", .{path}) catch "not a directory" else "not a directory",
+        error.FileTooSmall => "the file is shorter than the 88-byte .vwx header, so it is not a .vwx document",
         error.BodyStartPastEndOfFile => "the declared body start is past the end of the file, so this is not a .vwx document",
         error.BadUsage => "invalid arguments; see the usage above",
         error.UnknownClass => "a --hide-class name matches no class of the document, and no file was written",
@@ -858,18 +961,32 @@ fn describe(err: anyerror, path: []const u8, buf: []u8) []const u8 {
     };
 }
 
-/// The declared length at 0x54, when the file holds a `VW` version token and is not
-/// that length. Null for a file too short to hold the field: the PRONOM header stubs
-/// are 27 to 52 bytes. Null above 4 GiB, where a u32 cannot hold the length and no
-/// sample shows what the writer stores.
+/// The declared length at 0x54, when the file holds a `VW` version token or a
+/// `VectorWorks <n>` header of a document saved for 2022 to 2026, and is not that length.
+/// Null for a file too short to hold the field: the PRONOM header stubs are 27 to 52
+/// bytes. Null above 4 GiB, where a u32 cannot hold the length and no sample shows what
+/// the writer stores.
 const LengthFault = struct { declared: u32 };
 
 fn lengthFault(d: []const u8) ?LengthFault {
     if (d.len < 0x58 or d.len > std.math.maxInt(u32)) return null;
-    if (findVersionToken(d, 14) == null) return null;
+    if (findVersionToken(d, 14) == null and !savedForEarlier(d)) return null;
     const declared = readU32(d, 0x54);
     if (declared == d.len) return null;
     return .{ .declared = declared };
+}
+
+/// Whether the header holds `VectorWorks <n>` at 0x0E with a number of 3 digits or more: a
+/// document that Vectorworks 2027 saved for 2022 to 2026, where `<n>` is 214 to 228
+/// (docs/format/versions.md). The pre-2008 `VectorWorks 9` to `11` is left out: no document
+/// of that layout is measured, so what it stores at 0x54 is not known.
+fn savedForEarlier(d: []const u8) bool {
+    const p = "VectorWorks ";
+    if (d.len < 0x0E + p.len or !std.mem.eql(u8, d[0x0E..][0..p.len], p)) return false;
+    const n = d[0x0E + p.len ..];
+    var i: usize = 0;
+    while (i < n.len and std.ascii.isDigit(n[i])) i += 1;
+    return i >= 3;
 }
 
 /// The most bytes passed to one write. macOS write(2) returns EINVAL for a count above
@@ -887,6 +1004,27 @@ pub fn writeFileChunked(io: Io, path: []const u8, data: []const u8) !void {
         try file.writeStreamingAll(io, data[at..end]);
         at = end;
     }
+}
+
+/// Refuse an output path that the export could not create, before the export runs: a directory, a path whose parent
+/// directory is missing or not a directory, a new path that ends in a separator, an existing file that is not writable,
+/// or a new file in a directory that is not writable. `failed_path` names the path that failed. An existing file is
+/// checked on its own, so `/dev/null` passes.
+pub fn checkOutputPath(dir: Dir, io: Io, path: []const u8) !void {
+    failed_path = path;
+    if (dir.statFile(io, path, .{})) |st| {
+        if (st.kind == .directory) return error.IsDir;
+        return dir.access(io, path, .{ .write = true });
+    } else |err| if (err != error.FileNotFound) return err;
+    // A path that ends in a separator names a directory, and creating it as a file fails.
+    if (path.len > 0 and std.fs.path.isSep(path[path.len - 1])) return error.IsDir;
+    const parent = std.fs.path.dirname(path) orelse ".";
+    failed_path = parent;
+    // Windows names a path through a file "not found", and its `access` checks only that the parent exists, so the
+    // parent's kind is read here.
+    if ((try dir.statFile(io, parent, .{})).kind != .directory) return error.NotDir;
+    try dir.access(io, parent, .{ .write = true });
+    failed_path = path;
 }
 
 /// Write `data` to `w` in parts of at most `write_chunk` bytes. A part larger than the buffer of `w`
@@ -955,7 +1093,7 @@ pub fn eprint(io: Io, comptime fmt: []const u8, args: anytype) void {
     Io.File.stderr().writeStreamingAll(io, s) catch {};
 }
 
-/// Print the usage text to stderr and report a failure.
+/// Print the short usage to stderr and report a failure.
 ///
 /// It returns an error rather than returning void because every caller uses it as the
 /// response to a bad invocation: a missing command, a missing path, or an argument
@@ -963,7 +1101,7 @@ pub fn eprint(io: Io, comptime fmt: []const u8, args: anytype) void {
 /// successful export that silently wrote nothing, which is the worst kind of failure
 /// for a tool whose output is a file.
 pub fn usage(io: Io) error{BadUsage} {
-    Io.File.stderr().writeStreamingAll(io, usage_text) catch {};
+    Io.File.stderr().writeStreamingAll(io, short_usage) catch {};
     return error.BadUsage;
 }
 
@@ -1143,9 +1281,16 @@ pub fn run(init: std.process.Init) !void {
         vwx_container.decode_spill = .{ .io = io, .dir = dir };
     };
 
-    const cmd = args.next() orelse return usage(io);
+    const cmd_arg = args.next() orelse return usage(io);
+    var arg_list = std.ArrayList([]const u8).empty;
+    defer arg_list.deinit(gpa);
+    try arg_list.append(gpa, cmd_arg);
+    while (args.next()) |a| try arg_list.append(gpa, a);
+    var rest = try commandArgs(gpa, arg_list.items[1..]);
+    defer gpa.free(rest.items);
+    const cmd = cmd_arg;
     if (std.mem.eql(u8, cmd, "help") or std.mem.eql(u8, cmd, "--help") or std.mem.eql(u8, cmd, "-h")) {
-        Io.File.stderr().writeStreamingAll(io, usage_text) catch {};
+        try Io.File.stdout().writeStreamingAll(io, short_usage);
         return;
     }
     if (std.mem.eql(u8, cmd, "--version") or std.mem.eql(u8, cmd, "version")) {
@@ -1156,15 +1301,29 @@ pub fn run(init: std.process.Init) !void {
         eprint(io, "vwx-export: error: unknown command {s}\n", .{cmd});
         return usage(io);
     }
-    const path = args.next() orelse {
+    // `--help` or `-h` among a command's flags prints the command's help, wherever it stands.
+    for (rest.items[rest.paths..]) |a| {
+        if (std.mem.eql(u8, a, "--help") or std.mem.eql(u8, a, "-h")) {
+            try Io.File.stdout().writeStreamingAll(io, commandHelp(cmd));
+            return;
+        }
+    }
+    const path = rest.path() orelse {
         eprint(io, "vwx-export: error: {s} needs an input path\n", .{cmd});
         return usage(io);
     };
-    if (std.mem.eql(u8, path, "--help") or std.mem.eql(u8, path, "-h")) {
-        Io.File.stderr().writeStreamingAll(io, usage_text) catch {};
-        return;
-    }
     current_path = path;
+    // The command reads its arguments once before the input is opened, so a flag it does not
+    // take is named as such rather than read as a missing input file.
+    {
+        var probe = rest;
+        var probe_buf: [256]u8 = undefined;
+        var probe_out = Out.init(io, &probe_buf);
+        var probe_tm = Timings.begin(io);
+        args_only = true;
+        defer args_only = false;
+        try dispatch(gpa, io, cmd, &probe, "", &probe_out, &probe_tm);
+    }
 
     var stdout_buf: [1 << 16]u8 = undefined;
     var out = Out.init(io, &stdout_buf);
@@ -1180,7 +1339,7 @@ pub fn run(init: std.process.Init) !void {
     // The length check runs after the command, so a partial DXF or report is still
     // written. The exit status then says that it is partial.
     const fault = lengthFault(data);
-    dispatch(gpa, io, cmd, &args, data, &out, &tm) catch |err| {
+    dispatch(gpa, io, cmd, &rest, data, &out, &tm) catch |err| {
         if (err == error.BadUsage) return err;
         if (fault == null) return err;
         var dbuf: [512]u8 = undefined;
@@ -1202,6 +1361,56 @@ const Input = struct {
     pub fn deinit(self: *Input, gpa: Allocator) void {
         if (builtin.os.tag != .windows) if (self.map) |m| return std.posix.munmap(m);
         gpa.free(self.bytes);
+    }
+};
+
+/// The arguments after the command, as the commands read them: each argument that is not a flag,
+/// in order, then each flag, in order. A flag is an argument that starts with `-`, wherever it
+/// stands, so `dxf --match-vectorworks in.vwx out.dxf` reads as `dxf in.vwx out.dxf
+/// --match-vectorworks`. After a `--` every argument is a path, which names a file whose name
+/// starts with `-`. A flag can never be taken as a path, so `dxf in.vwx -o out.dxf` fails on `-o`
+/// rather than writing a file called `-o`. The caller frees `items`.
+pub fn commandArgs(gpa: Allocator, args: []const []const u8) !ArgIter {
+    var paths = std.ArrayList([]const u8).empty;
+    defer paths.deinit(gpa);
+    var flags = std.ArrayList([]const u8).empty;
+    defer flags.deinit(gpa);
+    var only_paths = false;
+    for (args) |a| {
+        if (!only_paths and std.mem.eql(u8, a, "--")) {
+            only_paths = true;
+        } else if (!only_paths and a.len > 1 and a[0] == '-') {
+            try flags.append(gpa, a);
+        } else try paths.append(gpa, a);
+    }
+    const n = paths.items.len;
+    try paths.appendSlice(gpa, flags.items);
+    return .{ .items = try paths.toOwnedSlice(gpa), .paths = n };
+}
+
+/// The arguments of a command in `commandArgs` order, read one at a time. The first `paths`
+/// items are paths; `path` returns only those, so a flag never fills a path's place. `next`
+/// returns the flags, then the paths that `path` has not returned, so a command that checks
+/// its arguments names a wrong flag before a surplus path.
+pub const ArgIter = struct {
+    items: []const []const u8,
+    paths: usize,
+    i: usize = 0,
+    flag: ?usize = null,
+
+    pub fn path(it: *ArgIter) ?[]const u8 {
+        if (it.i >= it.paths) return null;
+        it.i += 1;
+        return it.items[it.i - 1];
+    }
+
+    pub fn next(it: *ArgIter) ?[]const u8 {
+        const f = it.flag orelse it.paths;
+        if (f < it.items.len) {
+            it.flag = f + 1;
+            return it.items[f];
+        }
+        return it.path();
     }
 };
 
@@ -1227,7 +1436,7 @@ fn openInput(io: Io, gpa: Allocator, path: []const u8) !Input {
     return .{ .bytes = try Dir.cwd().readFileAlloc(io, path, gpa, .unlimited), .map = null };
 }
 
-fn dispatch(gpa: Allocator, io: Io, cmd: []const u8, args: *std.process.Args.Iterator, data: []const u8, out: *Out, tm: *Timings) !void {
+fn dispatch(gpa: Allocator, io: Io, cmd: []const u8, args: *ArgIter, data: []const u8, out: *Out, tm: *Timings) !void {
     // Commands that do not time their own phases are timed as a whole, so their
     // work is never hidden inside `unaccounted`. `decode` and `sections` time
     // themselves, and timing them again would count their phases twice.
@@ -1237,11 +1446,13 @@ fn dispatch(gpa: Allocator, io: Io, cmd: []const u8, args: *std.process.Args.Ite
 
     if (std.mem.eql(u8, cmd, "audit") or std.mem.eql(u8, cmd, "diff") or std.mem.eql(u8, cmd, "digests")) {
         exit_status = try cmdDxfTools(gpa, io, cmd, current_path, data, args, out, deficit_env);
+        if (args_only) return;
     } else if (std.mem.eql(u8, cmd, "info")) {
         if (args.next()) |a| {
             eprint(io, "vwx-export: error: info does not take {s}\n", .{a});
             return usage(io);
         }
+        if (args_only) return;
         try cmdInfo(gpa, out, data);
     } else if (std.mem.eql(u8, cmd, "sections")) {
         var list_fields = false;
@@ -1253,37 +1464,30 @@ fn dispatch(gpa: Allocator, io: Io, cmd: []const u8, args: *std.process.Args.Ite
                 return usage(io);
             }
         }
+        if (args_only) return;
         try cmdSections(gpa, out, data, list_fields, tm);
     } else if (std.mem.eql(u8, cmd, "strings")) {
         if (args.next()) |a| {
             eprint(io, "vwx-export: error: strings does not take {s}\n", .{a});
             return usage(io);
         }
+        if (args_only) return;
         try cmdStrings(gpa, out, data);
     } else if (std.mem.eql(u8, cmd, "media")) {
-        const outdir = args.next() orelse {
+        const outdir = args.path() orelse {
             eprint(io, "vwx-export: error: media needs an output directory\n", .{});
             return usage(io);
         };
-        if (outdir.len > 0 and outdir[0] == '-') {
-            eprint(io, "vwx-export: error: the output directory is positional; {s} is not a path\n", .{outdir});
-            return usage(io);
-        }
         if (args.next()) |a| {
             eprint(io, "vwx-export: error: media does not take {s}\n", .{a});
             return usage(io);
         }
+        if (args_only) return;
         try cmdMedia(gpa, io, out, data, outdir);
     } else if (std.mem.eql(u8, cmd, "points") or std.mem.eql(u8, cmd, "dxf")) {
-        const outpath = args.next() orelse {
+        const outpath = args.path() orelse "";
+        if (outpath.len == 0) {
             eprint(io, "vwx-export: error: {s} needs an output path\n", .{cmd});
-            return usage(io);
-        };
-        // The output path is the second positional, so a flag typo lands here and becomes a
-        // file name. `vwx-export dxf in.vwx -o out.dxf` wrote a valid DXF into a file called `-o`,
-        // exited 0, and left `out.dxf` missing. Refuse the name instead of writing it.
-        if (outpath.len > 0 and outpath[0] == '-') {
-            eprint(io, "vwx-export: error: the output path is positional; {s} is not a path\n", .{outpath});
             return usage(io);
         }
         var opts = PointOptions{};
@@ -1294,6 +1498,9 @@ fn dispatch(gpa: Allocator, io: Io, cmd: []const u8, args: *std.process.Args.Ite
         while (args.next()) |a| {
             if (std.mem.eql(u8, a, "--all")) {
                 opts.include_unit = true;
+            } else if (std.mem.eql(u8, a, "--unit")) {
+                eprint(io, "vwx-export: error: --unit takes =mm, =cm, =m, =in or =ft\n", .{});
+                return usage(io);
             } else if (std.mem.startsWith(u8, a, "--unit=")) {
                 opts.unit = Unit.parse(a["--unit=".len..]) orelse {
                     eprint(io, "vwx-export: error: --unit takes mm, cm, m, in or ft, not {s}\n", .{a["--unit=".len..]});
@@ -1351,6 +1558,10 @@ fn dispatch(gpa: Allocator, io: Io, cmd: []const u8, args: *std.process.Args.Ite
                 dxf_only = a;
                 dialog_given = a;
                 opts.current_layer = true;
+            } else if (std.mem.eql(u8, a, "--vw-export=all-design")) {
+                dxf_only = a;
+                dialog_given = a;
+                opts.all_design = true;
             } else if (std.mem.startsWith(u8, a, "--vw-")) {
                 dxf_only = a;
                 dialog_given = a;
@@ -1394,6 +1605,7 @@ fn dispatch(gpa: Allocator, io: Io, cmd: []const u8, args: *std.process.Args.Ite
             }
         }
 
+        if (args_only) return;
         // A file whose body would start past its end is not a document: say only that,
         // before reading a unit block from bytes that are not a header. A file too short
         // for a header gets FileTooSmall from the unit block below.
@@ -1431,6 +1643,10 @@ fn dispatch(gpa: Allocator, io: Io, cmd: []const u8, args: *std.process.Args.Ite
             eprint(io, "vwx-export: error: {s} applies with --match-vectorworks\n", .{dialog_given.?});
             return usage(io);
         }
+        if (opts.exportConflict()) |msg| {
+            eprint(io, "vwx-export: error: {s}\n", .{msg});
+            return usage(io);
+        }
         if (!opts.acis) opts.spline_solids = false;
         opts.doc_name = std.fs.path.basename(current_path);
         if (std.mem.eql(u8, cmd, "points")) {
@@ -1438,8 +1654,10 @@ fn dispatch(gpa: Allocator, io: Io, cmd: []const u8, args: *std.process.Args.Ite
                 eprint(io, "vwx-export: error: {s} is an option of dxf, and points reads no class\n", .{a});
                 return usage(io);
             }
+            try checkOutputPath(Dir.cwd(), io, outpath);
             try cmdPoints(gpa, io, out, data, outpath, opts);
         } else {
+            try checkOutputPath(Dir.cwd(), io, outpath);
             try cmdDxf(gpa, io, out, data, outpath, opts);
         }
     } else if (std.mem.eql(u8, cmd, "solid")) {
@@ -1453,6 +1671,7 @@ fn dispatch(gpa: Allocator, io: Io, cmd: []const u8, args: *std.process.Args.Ite
             argv[argc] = a;
             argc += 1;
         }
+        if (args_only) return;
         try cmdSolid(gpa, io, out, data, argv[0..argc]);
     } else if (std.mem.eql(u8, cmd, "visible")) {
         var count_only = false;
@@ -1464,6 +1683,7 @@ fn dispatch(gpa: Allocator, io: Io, cmd: []const u8, args: *std.process.Args.Ite
                 return usage(io);
             }
         }
+        if (args_only) return;
         try cmdVisible(gpa, out, data, count_only);
     } else if (std.mem.eql(u8, cmd, "decode")) {
         var list = false;
@@ -1483,6 +1703,7 @@ fn dispatch(gpa: Allocator, io: Io, cmd: []const u8, args: *std.process.Args.Ite
                 return usage(io);
             }
         }
+        if (args_only) return;
         var dump_fault: ?anyerror = null;
         // Writing the decoded stream out is what makes the exporter diagnosable: every
         // attribution question is a question about offsets in this byte stream, and it
@@ -1525,6 +1746,9 @@ fn dispatch(gpa: Allocator, io: Io, cmd: []const u8, args: *std.process.Args.Ite
 var deficit_env: ?[]const u8 = null;
 /// The first positional argument, which `diff` and `digests` print as the Python tools do.
 var current_path: []const u8 = "";
+/// Set while `run` reads a command's arguments before opening its input: `dispatch` and
+/// `cmdDxfTools` return after the arguments, before the first use of the input.
+pub var args_only = false;
 /// The path of the last file or directory operation, named when it fails.
 pub var failed_path: []const u8 = "";
 
@@ -1802,6 +2026,9 @@ pub const PointOptions = struct {
     /// `--vw-export=current-layer` sets it. With a sheet layer active at save, the header
     /// extent is then the page at the sheet's scale.
     current_layer: bool = false,
+    /// `--vw-export=all-design` sets it. Saved-hidden design layers are then written as visible
+    /// design layers in `--match-vectorworks`.
+    all_design: bool = false,
     /// The input file's name without its directory. A title block's 'File Name' field takes it,
     /// as Vectorworks fills that field with the document's name when it exports.
     doc_name: []const u8 = "",
@@ -1814,7 +2041,21 @@ pub const PointOptions = struct {
     pub fn matchStyle(o: PointOptions) bool {
         return !o.keep_hidden;
     }
+
+    pub fn exportConflict(o: PointOptions) ?[]const u8 {
+        if (o.current_layer and o.all_design) return "--vw-export=current-layer and --vw-export=all-design cannot be used together";
+        return null;
+    }
 };
+
+test "PointOptions.exportConflict refuses --vw-export=current-layer and --vw-export=all-design together and names both" {
+    try std.testing.expectEqual(@as(?[]const u8, null), (PointOptions{}).exportConflict());
+    try std.testing.expectEqual(@as(?[]const u8, null), (PointOptions{ .current_layer = true }).exportConflict());
+    try std.testing.expectEqual(@as(?[]const u8, null), (PointOptions{ .all_design = true }).exportConflict());
+    const msg = (PointOptions{ .current_layer = true, .all_design = true }).exportConflict().?;
+    try std.testing.expect(std.mem.indexOf(u8, msg, "--vw-export=current-layer") != null);
+    try std.testing.expect(std.mem.indexOf(u8, msg, "--vw-export=all-design") != null);
+}
 
 const max_hidden = 32;
 
@@ -1944,20 +2185,23 @@ test "turnedFields gives the INSERT of rosetta container.symbol.mirror_3d" {
     try std.testing.expectApproxEqAbs(@as(f64, 100), f.ins[0], 1e-9);
 }
 
-test "topPlanLayer takes every layer, and in match mode no hidden layer and no layer with a turned view and t not 0" {
+test "topPlanLayer takes every layer, and in match mode no hidden layer and, with a sheet active, no layer with a turned view and t not 0" {
     const iso = [9]f64{ 0.7071, -0.4082, 0.5774, 0.7071, 0.4082, -0.5774, 0, 0.8165, 0.5774 };
     var L = DxfLayer{ .view = .{ 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 355 } };
-    for ([_]bool{ false, true }) |match| try std.testing.expect(topPlanLayer(&L, match));
+    for ([_]bool{ false, true }) |match| for ([_]bool{ false, true }) |sheet| try std.testing.expect(topPlanLayer(&L, match, sheet));
     L.view = iso ++ [3]f64{ 0, 0, 0 };
-    for ([_]bool{ false, true }) |match| try std.testing.expect(topPlanLayer(&L, match));
+    for ([_]bool{ false, true }) |match| for ([_]bool{ false, true }) |sheet| try std.testing.expect(topPlanLayer(&L, match, sheet));
     L.view = iso ++ [3]f64{ 10, 20, 30 };
-    try std.testing.expect(topPlanLayer(&L, false));
-    try std.testing.expect(!topPlanLayer(&L, true));
+    for ([_]bool{ false, true }) |sheet| try std.testing.expect(topPlanLayer(&L, false, sheet));
+    try std.testing.expect(topPlanLayer(&L, true, false));
+    try std.testing.expect(!topPlanLayer(&L, true, true));
     L.view = null;
-    try std.testing.expect(topPlanLayer(&L, true));
+    for ([_]bool{ false, true }) |sheet| try std.testing.expect(topPlanLayer(&L, true, sheet));
     L.hidden = true;
-    try std.testing.expect(topPlanLayer(&L, false));
-    try std.testing.expect(!topPlanLayer(&L, true));
+    for ([_]bool{ false, true }) |sheet| {
+        try std.testing.expect(topPlanLayer(&L, false, sheet));
+        try std.testing.expect(!topPlanLayer(&L, true, sheet));
+    }
 }
 
 test "topPlanView takes the identity with t 0 and no other matrix" {
@@ -2108,8 +2352,9 @@ test "definition walks: a 2D child of a sweep, multi-extrude, mesh, extrusion or
     }
 }
 
-test "drawnDefinitionGroup: a group whose plug-in draws 2D is drawn, and one whose plug-in or solids draw 3D alone is not" {
-    const Kind = enum { plugin_2d, plugin_3d, solid };
+test "drawnDefinitionGroup: a group whose plug-in draws 2D is drawn, and one whose plug-in, solids or working-plane 2D draw 3D alone is not" {
+    // `plane_2d` holds a polygon on a working plane, `mixed_2d` adds a flat one beside it.
+    const Kind = enum { plugin_2d, plugin_3d, solid, plane_2d, mixed_2d };
     // `hybrid` adds a qPoly beside the group, so the definition draws 2D and 3D.
     const Case = struct { kind: Kind, hybrid: bool = false, want: bool };
     const cases = [_]Case{
@@ -2117,6 +2362,8 @@ test "drawnDefinitionGroup: a group whose plug-in draws 2D is drawn, and one who
         .{ .kind = .plugin_3d, .want = false },
         .{ .kind = .solid, .want = false },
         .{ .kind = .plugin_2d, .hybrid = true, .want = true },
+        .{ .kind = .plane_2d, .want = false },
+        .{ .kind = .mixed_2d, .want = true },
     };
     for (cases, 0..) |c, ci| {
         var s = TestStream{};
@@ -2132,14 +2379,25 @@ test "drawnDefinitionGroup: a group whose plug-in draws 2D is drawn, and one who
                 try s.end();
             },
             .solid => _ = try s.qpoly(&tri),
+            .plane_2d, .mixed_2d => {
+                const p = try s.node(188, 5);
+                s.buf.items[p + 53] = 0x80;
+                if (c.kind == .mixed_2d) _ = try s.node(188, 5);
+            },
         }
         try s.end();
         if (c.hybrid) _ = try s.qpoly(&tri);
         try s.end();
         var tree = try parseTree(std.testing.allocator, s.buf.items);
         defer testFreeTree(&tree);
-        std.testing.expectEqual(c.want, drawnDefinitionGroup(s.buf.items, &tree, g)) catch |err| {
+        std.testing.expectEqual(c.want, drawnDefinitionGroup(s.buf.items, &tree, g, true)) catch |err| {
             std.debug.print("case {d}\n", .{ci});
+            return err;
+        };
+        // An export that writes a symbol as one block keeps working-plane 2D as drawn.
+        const one_block = c.want or c.kind == .plane_2d;
+        std.testing.expectEqual(one_block, drawnDefinitionGroup(s.buf.items, &tree, g, false)) catch |err| {
+            std.debug.print("case {d}, one block\n", .{ci});
             return err;
         };
     }
@@ -2321,7 +2579,7 @@ test "nameGroups skips a group number whose name a source block holds in any cas
     defs[2].name_len = (try std.fmt.bufPrint(&defs[2].name_buf, "GROUP", .{})).len;
     const text = try std.fmt.allocPrint(a, "2\n{s}\n2\n{s}\n", .{ defs[0].name(), defs[1].name() });
     defer a.free(text);
-    const named = try nameGroups(a, &tree, &defs, text);
+    const named = try nameGroups(a, &tree, "", &defs, text);
     defer a.free(named);
     try std.testing.expectEqualStrings("2\nGroup-1\n2\nGroup-2\n", named);
 }
@@ -2592,7 +2850,7 @@ test "complete export: the DIMENSION of a td63 dimension of a hidden class or a 
     }
 }
 
-test "complete export: --match-vectorworks writes a black td5 of a plug-in as a SOLID and masks a circle whose fill RGB is white" {
+test "complete export: --match-vectorworks writes a black td5 of a plug-in as a SOLID, and both modes mask a circle whose fill RGB is white" {
     for ([_]bool{ false, true }) |match| {
         var c = TestCensus.init();
         defer c.deinit();
@@ -2628,7 +2886,8 @@ test "complete export: --match-vectorworks writes a black td5 of a plug-in as a 
         const all = try std.mem.concat(std.testing.allocator, u8, &.{ t.ent.written(), t.blks.written() });
         defer std.testing.allocator.free(all);
         try std.testing.expectEqual(@as(usize, @intFromBool(match)), TestComplete.count(all, "0\nSOLID\n"));
-        try std.testing.expectEqual(@as(usize, @intFromBool(match)), TestComplete.count(all, "0\nWIPEOUT\n"));
+        // The document colour table makes 0x0105 white in every mode.
+        try std.testing.expectEqual(@as(usize, 1), TestComplete.count(all, "0\nWIPEOUT\n"));
         try std.testing.expectEqual(@as(usize, @intFromBool(!match)), TestComplete.count(all, "0\nPOLYLINE\n") + TestComplete.count(all, "0\nLWPOLYLINE\n"));
         try std.testing.expectEqual(@as(usize, 1), TestComplete.count(all, "0\nCIRCLE\n"));
     }
@@ -2686,8 +2945,8 @@ test "complete export: --match-vectorworks writes the td9 point of a 2D plug-in 
         try std.testing.expectEqual(@as(usize, 1), t.cx.blocks.items.len);
         try std.testing.expectEqual(turned, std.mem.endsWith(u8, t.cx.blocks.items[0].name(), " (3D)"));
         const blk = t.blks.written();
-        try std.testing.expectEqual(@as(usize, if (turned) 1 else 3), TestComplete.count(blk, "\nPOINT\n"));
-        try std.testing.expectEqual(@as(usize, if (turned) 3 else 0), t.cx.c.alternate_2d);
+        try std.testing.expectEqual(@as(usize, 1), TestComplete.count(blk, "\nPOINT\n"));
+        try std.testing.expectEqual(@as(usize, if (turned) 3 else 2), t.cx.c.alternate_2d);
     }
 }
 
@@ -2720,6 +2979,14 @@ test "complete export: writes an ATTDEF per record field at the end of a plug-in
         const last = std.mem.lastIndexOf(u8, blk, "\nATTDEF\n").?;
         try std.testing.expect(std.mem.indexOf(u8, blk[last..], "\nENDBLK\n") != null);
         try std.testing.expect(std.mem.indexOf(u8, blk[last + 1 ..], "\nATTDEF\n") == null);
+        try std.testing.expectEqual(@as(usize, 2), TestComplete.count(blk, "0\nATTDEF\n") - TestComplete.count(blk, "\n100\nAcDbEntity\n8\nStake\n62\n0\n100\nAcDbText\n"));
+        t.lr.by_class = true;
+        try t.classes.put(0, "Stake");
+        var by_class: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer by_class.deinit();
+        const pi_idx = c.tree.by_off.get(pi).?;
+        try std.testing.expectEqual(@as(usize, 2), try t.cx.writeBlockAttdefs(&by_class.writer, &t.cx.blocks.items[0], .{ pi_idx, pi_idx }));
+        try std.testing.expectEqual(@as(usize, 2), TestComplete.count(by_class.written(), "\n100\nAcDbEntity\n8\nStake\n62\n0\n100\nAcDbText\n"));
     }
 }
 
@@ -2896,7 +3163,7 @@ test "complete export: in match mode a group in a group is its own block placed 
         try std.testing.expectEqual(@as(usize, if (match) 2 else 1), TestComplete.count(text, "0\nINSERT\n"));
         try std.testing.expectEqual(@as(usize, 1), TestComplete.count(t.ent.written(), "0\nINSERT\n"));
         if (match) {
-            const named = try nameGroups(std.testing.allocator, &c.tree, t.cx.blocks.items, text);
+            const named = try nameGroups(std.testing.allocator, &c.tree, "", t.cx.blocks.items, text);
             defer std.testing.allocator.free(named);
             try std.testing.expect(std.mem.indexOfScalar(u8, named, 0xff) == null);
             try std.testing.expect(std.mem.indexOf(u8, named, "\n2\nGroup\n") != null);
@@ -3012,6 +3279,77 @@ test "complete export: a locus is a POINT, and a rounded rectangle is a graphic 
     try std.testing.expectEqual(@as(usize, 1), TestComplete.count(t.rep.written(), "\"class_hidden\":null"));
 }
 
+test "complete export: an unreached td14 image on an exported layer or in an exported container is reported as an unreached graphic row, and one on an unexported layer, in an unplaced definition or of a hidden class in match mode is not" {
+    var c = TestCensus.init();
+    defer c.deinit();
+    const hid_co = try c.s.node(class_visibility.record_size, class_visibility.node_type);
+    std.mem.writeInt(i16, c.s.buf.items[hid_co + class_visibility.visibility_at ..][0..2], -1, .little);
+    const lay = try c.layer(1, 1);
+    const reached_img = try c.s.node(188, 14);
+    const hidden_img = try c.s.node(188, 14);
+    std.mem.writeInt(u16, c.s.buf.items[hidden_img + 0x20 ..][0..2], 50, .little);
+    _ = try c.container(68, 2);
+    _ = try c.box();
+    const unreached_img = try c.s.node(188, 14);
+    try c.s.end();
+    _ = try testCompleteInst(&c, 10, test_identity, .{ 0, 0, 0 });
+    try c.s.end();
+    _ = try c.layer(2, 3);
+    _ = try c.container(11, 4);
+    const sheet_img = try c.s.node(188, 14);
+    try c.s.end();
+    try c.s.end();
+    _ = try c.container(16, 5);
+    const unplaced_img = try c.s.node(188, 14);
+    try c.s.end();
+    const placed_def = try c.container(16, 10);
+    _ = try c.box();
+    _ = try testCompleteLine(&c, 0, 0, 10, 0);
+    const def_comp = try c.container(11, 0);
+    c.s.buf.items[def_comp + 0x2f] = 0x12;
+    const placed_def_img = try c.s.node(188, 14);
+    try c.s.end();
+    try c.s.end();
+    const sheet_exported = try c.layer(2, 11);
+    const sheet_exported_img = try c.s.node(188, 14);
+    try c.s.end();
+    try c.finish(16, &.{});
+    var sheet_layer = DxfLayer{ .node = sheet_exported };
+    const t = try TestComplete.runWith(&c, &.{.{ 50, hid_co, "H" }}, mesh_document_entries, .match, false);
+    defer t.deinit();
+    const rr = t.row(reached_img).?;
+    try std.testing.expectEqual(export_report.Kind.graphic, rr.kind);
+    try std.testing.expectEqual(export_report.Status.omitted, rr.status);
+    try std.testing.expectEqual(export_report.Reason.missing_dxf_mapping, rr.reason.?);
+    try std.testing.expect(t.row(hidden_img) == null);
+    const ru = t.row(unreached_img).?;
+    try std.testing.expectEqual(export_report.Kind.graphic, ru.kind);
+    try std.testing.expectEqual(export_report.Status.unreached, ru.status);
+    try std.testing.expectEqual(@as(?export_report.Reason, null), ru.reason);
+    const a = std.testing.allocator;
+    const want_lay = try std.fmt.allocPrint(a, "design_layer {d}: not_walked", .{lay});
+    defer a.free(want_lay);
+    try std.testing.expectEqualStrings(want_lay, ru.detail.?);
+    const rpd = t.row(placed_def_img).?;
+    try std.testing.expectEqual(export_report.Kind.graphic, rpd.kind);
+    try std.testing.expectEqual(export_report.Status.unreached, rpd.status);
+    const want_def = try std.fmt.allocPrint(a, "definition {d}: not_walked", .{placed_def});
+    defer a.free(want_def);
+    try std.testing.expectEqualStrings(want_def, rpd.detail.?);
+    try std.testing.expect(t.row(sheet_img) == null);
+    try std.testing.expect(t.row(unplaced_img) == null);
+    try std.testing.expect(t.row(sheet_exported_img) == null);
+    try std.testing.expectEqual(@as(usize, 1), TestComplete.count(t.rep.written(), "\"graphic_unmapped\":3"));
+    t.cx.sheets = (&sheet_layer)[0..1];
+    try t.cx.finish();
+    const rse = t.row(sheet_exported_img).?;
+    try std.testing.expectEqual(export_report.Kind.graphic, rse.kind);
+    try std.testing.expectEqual(export_report.Status.unreached, rse.status);
+    const want_sheet = try std.fmt.allocPrint(a, "sheet_layer {d}: not_walked", .{sheet_exported});
+    defer a.free(want_sheet);
+    try std.testing.expectEqualStrings(want_sheet, rse.detail.?);
+}
+
 test "complete export: a hidden class puts its nodes and the nodes below them on the off layer, and an unknown class value reads null" {
     var c = TestCensus.init();
     defer c.deinit();
@@ -3079,6 +3417,25 @@ test "complete export: a hidden class puts its nodes and the nodes below them on
     const rep = t.rep.written();
     try std.testing.expectEqual(@as(usize, 1), TestComplete.count(rep, "\"hidden\":true,\"hidden_source\":\"layer_class\",\"class_hidden\":true"));
     try std.testing.expectEqual(@as(usize, 1), TestComplete.count(rep, "\"hidden\":false,\"hidden_source\":null,\"class_hidden\":null"));
+}
+
+test "complete export: a Pascal layer with an unknown +268 visibility is treated as visible and reported by layer_visibility_unknown" {
+    var c = TestCensus.init();
+    defer c.deinit();
+    const lay = c.ref(try c.s.node(812, 31), 9);
+    const name = "Design Layer-1";
+    c.s.buf.items[lay + 204] = name.len;
+    @memcpy(c.s.buf.items[lay + 205 ..][0..name.len], name);
+    c.s.buf.items[lay + 614] = 1;
+    std.mem.writeInt(i16, c.s.buf.items[lay + 268 ..][0..2], 2, .little);
+    try c.s.end();
+    try c.finish(16, &.{});
+    const t = try TestComplete.run(&c);
+    defer t.deinit();
+    try std.testing.expect(!layerHidden(c.s.buf.items, lay));
+    try std.testing.expectEqual(@as(usize, 1), t.diags(.layer_visibility_unknown));
+    try std.testing.expectEqual(@as(usize, 1), TestComplete.count(t.rep.written(), "\"code\":\"layer_visibility_unknown\""));
+    try std.testing.expectEqual(@as(usize, 1), TestComplete.count(t.rep.written(), "layer 9 Design Layer-1. +268 holds 2; treated as visible"));
 }
 
 test "complete export: --omit-hidden-classes writes nothing for a node of a hidden class or below a hidden container, and reports its owners unreached with hidden_class" {
@@ -3335,6 +3692,68 @@ test "wallArcOutline: each 90 degree arc of a curved wall component becomes 8 ch
     try std.testing.expectEqual(o[0], o[18]);
 }
 
+test "wallPatternHatch: a white bitmap-pattern wall component that is not 4 corners is a HATCH, its arcs as arc edges" {
+    var classes = std.AutoHashMap(u16, usize).init(std.testing.allocator);
+    defer classes.deinit();
+    // Class 0 is the node itself: its +80 holds no forced bit, so the node's own fields count.
+    try classes.put(0, 0);
+    var q: [64]Pt = undefined;
+    // A 5-corner polygon: a HATCH outline of 6 points. 4 corners are wallPatternSolid's.
+    for ([_]struct { usize, u16, i32, bool }{
+        .{ 5, mask_fill, 43, true },
+        .{ 4, mask_fill, 43, false },
+        .{ 5, mask_fill, 1, false },
+        .{ 5, mask_fill, 72, false },
+        .{ 5, 0x0101, 43, false },
+    }) |x| {
+        var buf = [_]u8{0} ** (144 + 16 * 5);
+        const size = 144 + 16 * x[0];
+        std.mem.writeInt(u32, buf[0..4], @intCast(size), .little);
+        buf[25] = 5;
+        buf[141] = 1;
+        std.mem.writeInt(i32, buf[0x50..][0..4], 2, .little);
+        std.mem.writeInt(u16, buf[0x58..][0..2], x[1], .little);
+        std.mem.writeInt(i32, buf[0x64..][0..4], x[2], .little);
+        const v = [5][2]f64{ .{ 0, 0 }, .{ 100, 0 }, .{ 100, 10 }, .{ 50, 15 }, .{ 0, 10 } };
+        for (v[0..x[0]], 0..) |p, i| {
+            std.mem.writeInt(u64, buf[144 + 16 * i ..][0..8], @bitCast(p[1]), .little);
+            std.mem.writeInt(u64, buf[144 + 16 * i + 8 ..][0..8], @bitCast(p[0]), .little);
+        }
+        const e = Edge{ .owner = 0, .off = 0, .td = 5, .size = size };
+        const o = wallPatternHatch(&buf, e, 1, &classes, &q);
+        try std.testing.expectEqual(x[3], o != null);
+        if (o) |h| try std.testing.expectEqual(@as(usize, 6), h.len);
+    }
+    // A quarter ring of radius 100 to 110, as wallArcOutline's: two arc edges, the inner one clockwise.
+    const n = 6;
+    var buf = [_]u8{0} ** (144 + 36 * n);
+    std.mem.writeInt(u32, buf[0..4], buf.len, .little);
+    buf[25] = 21;
+    std.mem.writeInt(i32, buf[0x50..][0..4], 2, .little);
+    std.mem.writeInt(u16, buf[0x58..][0..2], mask_fill, .little);
+    std.mem.writeInt(i32, buf[0x64..][0..4], 50, .little);
+    const r = 0.5 * std.math.sqrt2;
+    const v = [n][3]f64{ .{ 0, 100, vt_corner }, .{ 100 * r, 100 * r, vt_radius }, .{ 100, 0, vt_corner }, .{ 110, 0, vt_corner }, .{ 110 * r, 110 * r, vt_radius }, .{ 0, 110, vt_corner } };
+    for (v, 0..) |p, i| {
+        const b = 144 + 36 * i;
+        std.mem.writeInt(u64, buf[b..][0..8], @bitCast(p[1]), .little);
+        std.mem.writeInt(u64, buf[b + 8 ..][0..8], @bitCast(p[0]), .little);
+        buf[b + 17] = @intFromFloat(p[2]);
+    }
+    buf[144 + 36 * (n - 1) + 16] = 0x80;
+    const e = Edge{ .owner = 0, .off = 0, .td = 21, .size = buf.len };
+    const o = wallPatternHatch(&buf, e, 1, &classes, &q).?;
+    try std.testing.expectEqual(@as(usize, 5), o.len);
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    var gen = HandleGen{};
+    try emitHatch(&out.writer, "0", o, 0, white_pattern_fill, &gen, 0x1f);
+    const t = out.written();
+    try std.testing.expect(std.mem.indexOf(u8, t, "\n62\n255\n100\nAcDbHatch\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, t, "\n93\n4\n72\n2\n10\n0.000000000\n20\n0.000000000\n40\n100.000000000\n50\n270.000000000\n51\n360.000000000\n73\n0\n72\n1\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, t, "\n72\n2\n10\n0.000000000\n20\n0.000000000\n40\n110.000000000\n50\n0.000000000\n51\n90.000000000\n73\n1\n72\n1\n") != null);
+}
+
 test "wallLineWrapper: a td11 in a wall that holds a td11 wraps the wall's lines, and a td11 that holds only lines does not" {
     var s = TestStream{};
     defer s.deinit();
@@ -3354,6 +3773,27 @@ test "wallLineWrapper: a td11 in a wall that holds a td11 wraps the wall's lines
     defer testFreeTree(&tree);
     try std.testing.expect(wallLineWrapper(&tree, wrapper));
     try std.testing.expect(!wallLineWrapper(&tree, lines));
+}
+
+test "wallInlineRepeat: a wall component after its outline copy is drawn, and a second copy of it is a repeat" {
+    var s = TestStream{};
+    defer s.deinit();
+    _ = try s.node(128, 31);
+    _ = try s.node(min_node_size, 68);
+    _ = try s.node(min_node_size, 11);
+    _ = try testFilledPolygon(&s, 5, .{ 0, 20, 100, 30 }, mask_fill, 0, 0);
+    try s.end();
+    var copies: [3]usize = undefined;
+    for (&copies, [_]u8{ 6, 1, 1 }) |*off, flag| {
+        off.* = try testFilledPolygon(&s, 5, .{ 0, 0, 100, 10 }, mask_fill, 0, 0);
+        s.buf.items[off.* + 0x63] = flag;
+    }
+    try s.end();
+    try s.end();
+    var tree = try parseTree(std.testing.allocator, s.buf.items);
+    defer testFreeTree(&tree);
+    try std.testing.expect(!wallInlineRepeat(s.buf.items, &tree, copies[1], 5));
+    try std.testing.expect(wallInlineRepeat(s.buf.items, &tree, copies[2], 5));
 }
 
 test "wallOutline and wallMask: bit 0x02 of +0x63 marks the outline, and only a white component with fill pattern 1 gets a mask" {
@@ -3662,7 +4102,7 @@ test "pluginDraws2d, drawnDefinitionGroup and PluginProbe find a 2D node after 3
         try c.finish(16, &.{});
         const pii = c.tree.by_off.get(pi).?;
         try std.testing.expect(pluginDraws2d(&c.tree, c.s.buf.items, pii));
-        try std.testing.expect(drawnDefinitionGroup(c.s.buf.items, &c.tree, grp));
+        try std.testing.expect(drawnDefinitionGroup(c.s.buf.items, &c.tree, grp, true));
         var tw = TestWalk.init();
         defer tw.deinit();
         var probe = PluginProbe{ .gpa = std.testing.allocator, .stream = c.s.buf.items, .tree = &c.tree, .ref_off = 0, .ref_entries = 0, .def_offs = &tw.def_offs, .points = &tw.points, .k = 1 };
@@ -3733,6 +4173,75 @@ test "complete export: a td24 extrude that the spline writer declines keeps its 
     try std.testing.expectEqualStrings("cubic_vertex", d.detail.?);
     try std.testing.expectEqual(@as(?export_report.Reason, null), d.reason);
     try std.testing.expectEqual(@as(usize, 1), TestComplete.count(t.rep.written(), "\"code\":\"spline_solid_declined\""));
+}
+
+test "complete export: a closed polyline of corners and a bezier vertex in a symbol block is a SPLINE, as on a layer" {
+    var c = TestCensus.init();
+    defer c.deinit();
+    _ = try c.layer(1, 1);
+    _ = try testCompleteInst(&c, 10, test_identity, .{ 0, 0, 0 });
+    try c.s.end();
+    _ = try c.container(16, 10);
+    const curve = try c.s.profile(&.{ .{ 20, 0, vt_bezier }, .{ 40, 0, vt_corner }, .{ 40, 20, vt_corner }, .{ 20, 20, vt_corner } });
+    std.mem.writeInt(i32, c.s.buf.items[curve + 0x50 ..][0..4], 2, .little);
+    for ([4]f64{ 20, 20, 0, 40 }, 0..) |v, i| c.s.put(curve + 104 + 8 * i, v);
+    try c.s.end();
+    try c.finish(16, &.{});
+    const t = try TestComplete.run(&c);
+    defer t.deinit();
+    try std.testing.expectEqual(@as(usize, 1), TestComplete.count(t.blks.written(), "0\nSPLINE\n"));
+    try std.testing.expectEqual(@as(usize, 0), t.diags(.approximated_2d));
+}
+
+test "complete export: a closed polyline of corners and a bezier vertex in a plug-in is a SPLINE, as on a layer" {
+    var c = TestCensus.init();
+    defer c.deinit();
+    _ = try c.layer(1, 1);
+    const pi = try c.s.node(336, parametric_node);
+    for (test_identity, 0..) |x, i| c.s.put(pi + 240 + 8 * i, x);
+    const curve = try c.s.profile(&.{ .{ 20, 0, vt_bezier }, .{ 40, 0, vt_corner }, .{ 40, 20, vt_corner }, .{ 20, 20, vt_corner } });
+    std.mem.writeInt(i32, c.s.buf.items[curve + 0x50 ..][0..4], 2, .little);
+    for ([4]f64{ 20, 20, 0, 40 }, 0..) |v, i| c.s.put(curve + 104 + 8 * i, v);
+    try c.s.end();
+    try c.finish(16, &.{});
+    const t = try TestComplete.runWith(&c, &.{.{ 0, 0, "C" }}, mesh_document_entries, .archive, false);
+    defer t.deinit();
+    const all = try std.mem.concat(std.testing.allocator, u8, &.{ t.ent.written(), t.blks.written() });
+    defer std.testing.allocator.free(all);
+    try std.testing.expectEqual(@as(usize, 1), TestComplete.count(all, "0\nSPLINE\n"));
+    try std.testing.expectEqual(@as(usize, 0), t.diags(.approximated_2d));
+}
+
+test "complete export: a polyline whose bezier or cubic vertices no spline form takes is written and named approximated_2d" {
+    var c = TestCensus.init();
+    defer c.deinit();
+    _ = try c.layer(1, 1);
+    // Closed, with a cubic vertex among corners: no spline form, drawn as corners.
+    const mixed = try c.s.profile(&.{ .{ 0, 0, vt_corner }, .{ 10, 0, vt_cubic }, .{ 10, 10, vt_corner }, .{ 0, 10, vt_corner } });
+    // Closed, 3 corners and a bezier vertex: a SPLINE.
+    const curve = try c.s.profile(&.{ .{ 20, 0, vt_bezier }, .{ 40, 0, vt_corner }, .{ 40, 20, vt_corner }, .{ 20, 20, vt_corner } });
+    // Corners only.
+    const plain = try c.s.profile(&.{ .{ 50, 0, vt_corner }, .{ 60, 0, vt_corner }, .{ 60, 10, vt_corner } });
+    // Own line style 2, and the header box (top, left, bottom, right) around the vertices.
+    for ([_]usize{ mixed, curve, plain }, [_][4]f64{ .{ 10, 0, 0, 10 }, .{ 20, 20, 0, 40 }, .{ 10, 50, 0, 60 } }) |o, box| {
+        std.mem.writeInt(i32, c.s.buf.items[o + 0x50 ..][0..4], 2, .little);
+        for (box, 0..) |v, i| c.s.put(o + 104 + 8 * i, v);
+    }
+    // Declined (no header box): it writes nothing, so it gets no approximated_2d row.
+    const declined = try c.s.profile(&.{ .{ 70, 0, vt_corner }, .{ 80, 0, vt_cubic }, .{ 80, 10, vt_corner } });
+    std.mem.writeInt(i32, c.s.buf.items[declined + 0x50 ..][0..4], 2, .little);
+    try c.s.end();
+    try c.finish(16, &.{});
+    const t = try TestComplete.run(&c);
+    defer t.deinit();
+    try std.testing.expectEqual(@as(usize, 1), TestComplete.count(t.ent.written(), "0\nSPLINE\n"));
+    try std.testing.expectEqual(@as(usize, 1), t.diags(.approximated_2d));
+    const d = try testCompleteDiag(t, .approximated_2d, mixed);
+    try std.testing.expectEqualStrings("curve_as_corners", d.detail.?);
+    try std.testing.expectEqual(@as(?export_report.Reason, null), d.reason);
+    try std.testing.expectEqual(@as(usize, 1), TestComplete.count(t.rep.written(), "\"approximated_2d\":1"));
+    try std.testing.expectEqual(@as(usize, 1), t.cx.c.declined_2d);
+    _ = try testCompleteDiag(t, .declined_2d, declined);
 }
 
 test "complete export: a 2D object grows the z range by the elevation of its design layer, and --match-vectorworks writes it at that elevation" {
@@ -3848,6 +4357,97 @@ test "complete export: a trim takes the hidden state of its td113 and a trim of 
     try std.testing.expectEqualStrings(want, tv.detail.?);
 }
 
+test "help: the short usage fits a screen and names each command, and each command's help starts with its usage and ends with the exit status" {
+    var lines: usize = 0;
+    var it = std.mem.splitScalar(u8, short_usage, '\n');
+    while (it.next()) |_| lines += 1;
+    try std.testing.expect(lines <= 30);
+    inline for (.{ "info", "strings", "media", "points", "dxf", "sections", "decode", "visible", "solid", "audit", "diff", "digests" }) |c| {
+        try std.testing.expect(knownCommand(c));
+        try std.testing.expect(std.mem.indexOf(u8, short_usage, "\n  " ++ c ++ " ") != null);
+        const h = commandHelp(c);
+        try std.testing.expect(std.mem.startsWith(u8, h, "usage: vwx-export " ++ c ++ " "));
+        try std.testing.expect(std.mem.endsWith(u8, h, help_footer));
+    }
+    try std.testing.expectEqualStrings(short_usage, commandHelp("bogus"));
+}
+
+test "help: every flag that the dxf and points argument loop reads is in dxf --help or points --help" {
+    const src = @embedFile("main.zig");
+    const start = std.mem.indexOf(u8, src, "} else if (std.mem.eql(u8, cmd, \"points\") or std.mem.eql(u8, cmd, \"dxf\")) {").?;
+    const end = start + std.mem.indexOf(u8, src[start..], "} else if (std.mem.eql(u8, cmd, \"solid\")) {").?;
+    var at = start;
+    var flags: usize = 0;
+    while (std.mem.indexOfPos(u8, src[0..end], at, "\"--")) |q| {
+        // A dialog option is named in the help as `<option>=<value>`, so `--vw-fills=0` is found
+        // as `fills=0`; any other flag is found by its name up to the `=`.
+        const dialog = std.mem.startsWith(u8, src[q + 1 ..], "--vw-");
+        var e = q + 1;
+        while (e < end and src[e] != '"' and (dialog or src[e] != '=')) e += 1;
+        const flag = if (dialog) src[q + 1 + "--vw-".len .. e] else src[q + 1 .. e];
+        at = e;
+        flags += 1;
+        if (std.mem.indexOf(u8, help_dxf, flag) == null and std.mem.indexOf(u8, help_points, flag) == null) {
+            std.debug.print("not in dxf or points --help: {s}\n", .{flag});
+            return error.TestUnexpectedResult;
+        }
+    }
+    try std.testing.expect(flags >= 15);
+}
+
+test "commandArgs: flags in any position come after the paths, in order, and after -- every argument is a path" {
+    const a = std.testing.allocator;
+    const Case = struct { in: []const []const u8, want: []const []const u8, paths: usize };
+    const cases = [_]Case{
+        .{ .in = &.{ "in.vwx", "out.dxf", "--match-vectorworks" }, .want = &.{ "in.vwx", "out.dxf", "--match-vectorworks" }, .paths = 2 },
+        .{ .in = &.{ "--match-vectorworks", "in.vwx", "out.dxf" }, .want = &.{ "in.vwx", "out.dxf", "--match-vectorworks" }, .paths = 2 },
+        .{ .in = &.{ "--a", "in.vwx", "--b", "out.dxf", "--c" }, .want = &.{ "in.vwx", "out.dxf", "--a", "--b", "--c" }, .paths = 2 },
+        .{ .in = &.{ "in.vwx", "-o", "out.dxf" }, .want = &.{ "in.vwx", "out.dxf", "-o" }, .paths = 2 },
+        .{ .in = &.{ "--x", "--", "-lead.vwx", "--y" }, .want = &.{ "-lead.vwx", "--y", "--x" }, .paths = 2 },
+        .{ .in = &.{ "-", "out.dxf" }, .want = &.{ "-", "out.dxf" }, .paths = 2 },
+        .{ .in = &.{ "in.vwx", "-o" }, .want = &.{ "in.vwx", "-o" }, .paths = 1 },
+        .{ .in = &.{}, .want = &.{}, .paths = 0 },
+    };
+    for (cases) |c| {
+        var it = try commandArgs(a, c.in);
+        defer a.free(it.items);
+        try std.testing.expectEqual(c.want.len, it.items.len);
+        try std.testing.expectEqual(c.paths, it.paths);
+        for (c.want[0..c.paths]) |w| try std.testing.expectEqualStrings(w, it.path().?);
+        try std.testing.expectEqual(@as(?[]const u8, null), it.path());
+        for (c.want[c.paths..]) |w| try std.testing.expectEqualStrings(w, it.next().?);
+        try std.testing.expectEqual(@as(?[]const u8, null), it.next());
+    }
+}
+
+test "lengthFault: a VW token or a 2022-2026 VectorWorks <n> header gets the length check, a pre-2008 or tokenless header does not" {
+    const head = struct {
+        fn make(comptime token: []const u8, len: u32) [0x100]u8 {
+            var d = [_]u8{0} ** 0x100;
+            d[0x0D] = ' ';
+            @memcpy(d[0x0E..][0..token.len], token);
+            std.mem.writeInt(u32, d[0x54..][0..4], len, .big);
+            return d;
+        }
+    };
+    // A file of the declared length passes, and the same header on a shorter file is cut.
+    for ([_][0x100]u8{ head.make("VectorWorks 217", 0x100), head.make("VectorWorks 228", 0x100), head.make("VW21.0.0 VW21.0.0", 0x100) }) |d| {
+        try std.testing.expect(lengthFault(&d) == null);
+        const cut = lengthFault(d[0..0xC0]).?;
+        try std.testing.expectEqual(@as(u32, 0x100), cut.declared);
+    }
+    // Bytes appended to a 2023 document.
+    const long = head.make("VectorWorks 217", 0xC0);
+    try std.testing.expectEqual(@as(u32, 0xC0), lengthFault(&long).?.declared);
+    // The pre-2008 layout and a header with no token are not checked.
+    for ([_][0x100]u8{ head.make("VectorWorks 9", 0xC0), head.make("VectorWorks 11", 0xC0) }) |pre| {
+        try std.testing.expect(lengthFault(&pre) == null);
+    }
+    const none = head.make("", 0xC0);
+    try std.testing.expect(lengthFault(&none) == null);
+    try std.testing.expectEqual(@as(u8, 2), exitStatus(error.LengthMismatch));
+}
+
 test "describe and knownCommand: file errors name the path and reason, and known commands are recognised" {
     var buf: [512]u8 = undefined;
     try std.testing.expectEqualStrings("missing.vwx: no such file or directory", describe(error.FileNotFound, "missing.vwx", &buf));
@@ -3855,6 +4455,7 @@ test "describe and knownCommand: file errors name the path and reason, and known
     try std.testing.expectEqualStrings("/root/out.dxf: permission denied", describe(error.AccessDenied, "/root/out.dxf", &buf));
     try std.testing.expectEqualStrings("out: is a directory", describe(error.IsDir, "out", &buf));
     try std.testing.expectEqualStrings("a.vwx/b.dxf: not a directory", describe(error.NotDir, "a.vwx/b.dxf", &buf));
+    try std.testing.expectEqualStrings("the file is shorter than the 88-byte .vwx header, so it is not a .vwx document", describe(error.FileTooSmall, "stub.vwx", &buf));
     try std.testing.expect(knownCommand("info"));
     try std.testing.expect(knownCommand("dxf"));
     try std.testing.expect(knownCommand("digests"));
@@ -3871,6 +4472,16 @@ test "cmdInfo, cmdStrings, cmdMedia and cmdPoints reject a file whose declared b
     try std.testing.expectError(error.BodyStartPastEndOfFile, cmdStrings(gpa, &out, &bad));
     try std.testing.expectError(error.BodyStartPastEndOfFile, cmdMedia(gpa, io, &out, &bad, "unused"));
     try std.testing.expectError(error.BodyStartPastEndOfFile, cmdPoints(gpa, io, &out, &bad, "unused.obj", .{}));
+    var box_out: [4]f64 = undefined;
+    try std.testing.expectError(error.BodyStartPastEndOfFile, cmdDxf(gpa, io, &out, &bad, "unused.dxf", .{ .extent_out = &box_out }));
+    // Below 0x58 bytes (e.g. a 27-byte pre-2008 stub with bodyStart 0), cmdDxf returns
+    // FileTooSmall (exit 1), whereas at 0x58 bytes or more it returns DecodeFailed (exit 2).
+    var stub27 = [_]u8{0} ** 14 ++ "VectorWorks 9".*;
+    try std.testing.expectError(error.FileTooSmall, cmdDxf(gpa, io, &out, &stub27, "unused.dxf", .{ .extent_out = &box_out }));
+    try std.testing.expectEqual(@as(u8, 1), exitStatus(error.FileTooSmall));
+    var cut88 = [_]u8{0} ** 0x58;
+    try std.testing.expectError(error.DecodeFailed, cmdDxf(gpa, io, &out, &cut88, "unused.dxf", .{ .extent_out = &box_out }));
+    try std.testing.expectEqual(@as(u8, 2), exitStatus(error.DecodeFailed));
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -3885,6 +4496,36 @@ test "cmdInfo, cmdStrings, cmdMedia and cmdPoints reject a file whose declared b
     const got = try tmp.dir.readFileAlloc(io, "out.txt", gpa, .unlimited);
     defer gpa.free(got);
     try std.testing.expect(got.len > 5000);
+}
+
+test "checkOutputPath: a new file in a writable directory and an existing writable file pass; a directory, a missing or file parent, a new path ending in a separator, a read-only file and a read-only directory are refused and named" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const d = tmp.dir;
+    (try d.createFile(io, "old.dxf", .{})).close(io);
+    try d.createDir(io, "sub", .default_dir);
+    try checkOutputPath(d, io, "new.dxf");
+    try checkOutputPath(d, io, "sub/new.dxf");
+    try checkOutputPath(d, io, "old.dxf");
+    // The check creates nothing.
+    try std.testing.expectError(error.FileNotFound, d.statFile(io, "new.dxf", .{}));
+    try std.testing.expectError(error.FileNotFound, d.statFile(io, "sub/new.dxf", .{}));
+    try std.testing.expectError(error.IsDir, checkOutputPath(d, io, "sub"));
+    try std.testing.expectEqualStrings("sub", failed_path);
+    try std.testing.expectError(error.FileNotFound, checkOutputPath(d, io, "missing/new.dxf"));
+    try std.testing.expectEqualStrings("missing", failed_path);
+    try std.testing.expectError(error.NotDir, checkOutputPath(d, io, "old.dxf/new.dxf"));
+    try std.testing.expectError(error.IsDir, checkOutputPath(d, io, "newdir/"));
+    try std.testing.expectEqualStrings("newdir/", failed_path);
+    // Root may write anywhere, so the read-only cases hold for other users only.
+    if (builtin.os.tag != .linux or std.os.linux.geteuid() == 0) return;
+    (try d.createFile(io, "ro.dxf", .{ .permissions = .fromMode(0o444) })).close(io);
+    try d.createDir(io, "ro", .fromMode(0o555));
+    try std.testing.expectError(error.AccessDenied, checkOutputPath(d, io, "ro.dxf"));
+    try std.testing.expectEqualStrings("ro.dxf", failed_path);
+    try std.testing.expectError(error.AccessDenied, checkOutputPath(d, io, "ro/new.dxf"));
+    try std.testing.expectEqualStrings("ro", failed_path);
 }
 
 test "version equals .version in build.zig.zon" {

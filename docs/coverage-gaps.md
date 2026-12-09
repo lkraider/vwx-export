@@ -10,18 +10,34 @@ proof, differences the scoreboard reads as equal or does not read, and the limit
   objects and records, and the lines, 2D loci, rectangles, polygons, polylines, rounded rectangles, arcs, end markers,
   texts and extrudes of a Vectorworks 2008 document (format tokens `VW12.5` and `VW13.0`), and leaves out the other
   record types and what sits inside unmapped containers. Its nodes have a 40-byte header and shorter records
-  (docs/format/nodes.md). Layer name and scale are read, while layer kind and visibility are not read in that layout,
-  so every layer is a visible design layer, and the report names each record type that is not read, with its count.
-  `solid` and `visible` exit 2 on it. `info` and `sections` read its header, and `decode` reads its node chain, and all 15 documents published in https://github.com/brudgers/VectorScriptTools (Unlicense)
+  (docs/format/nodes.md). Layer name, scale, kind (`1` design, `2` sheet at body `+518`), visibility (`0` visible, `-1`
+  hidden at body `+172`) and the active-layer bit (header `+19`) are read, and the report names each record type that is
+  not read, with its count. Those kind, visibility and active values separate the 9 sheet layers and 2 hidden design
+  layers from the other layers across the 47 layers of the 15 published documents with no exception, and Vectorworks
+  2027 Viewer's layer list shows the same kind, visibility and active layer on two of them (`kludgebuttons.vwx` and
+  `Icon drawing.vwx`); no Vectorworks 2008 DXF export of these documents is available, and one that disagrees would
+  change these offsets in `appendLayer2008` (`src/vwx_container.zig`).
+  `solid` and `visible` exit 2 on it. `info` and `sections` read its header, and `decode` reads its node chain, and all
+  15 documents published in https://github.com/brudgers/VectorScriptTools (Unlicense)
   decode to the end of the file. Six of them hold empty header-only nodes of type 128 after rectangles, whose
   purpose is not read; `decode` leaves them out and counts them. The documents measured against Vectorworks'
   own DXF span format tokens `VW20.0.2` to `VW24.0.0`, and two published `VW20.0.1` documents decode; other
   versions are untested.
+- **Marker scale of Pascal-layout layers.** Dimension and end markers take their size from the layer's scale. In the
+  Pascal-layout layer record of a Vectorworks 2008 document and of the `VW20`/`VW21` documents that use it, that scale
+  is read at `+248` (`src/complete_export.zig`), where `tests/public/vw2008-kludgemacor.vwx` holds 0.0 and
+  `tests/public/vw2016-marionette-circle.vwx` holds 5.3e-315, a value next to 0. With 0, dimension markers are left out
+  (`dimensionEnds` in `src/record_attrs.zig` needs a scale above 0); with the second value, markers would be drawn at
+  about 0 size. Neither file draws a dimension or an end marker, so no output shows it. Both records hold 1.0 at `+300`,
+  where the Vectorworks 2008 scale for `$LTSCALE` is read (`findLayerName` in `src/vwx_container.zig`). A document of
+  either layout with dimensions or arrows would show which offset holds the marker scale (attach it to a GitHub issue).
 - **Hidden content.** With `--match-vectorworks`, design layers saved hidden are left out, as Vectorworks' DXF
-  export does with Export set to All Visible Design Layers (`container.layer.hidden_design`). Vectorworks can also
-  export with All Design Layers; how it writes hidden layers then is not verifiable here, because no reference made
-  with that setting is in the corpus. A document with a hidden design layer holding an object, with its DXF exported
-  under each Export choice, would settle it: attach them to a GitHub issue. Without `--match-vectorworks`, hidden
+  export does with Export set to All Visible Design Layers (`container.layer.hidden_design`). With
+  `--match-vectorworks --vw-export=all-design`, saved-hidden design layers are written as visible DXF layers, with no
+  `(hidden)` suffix (`exportDxf` in `src/complete_export.zig`). Whether Vectorworks' All Design Layers dialog setting
+  leaves those layers on or turns them off (`flag 70`) in the DXF table is unmeasured against a rosetta All Design
+  Layers reference: a document with a hidden design layer holding an object, with its DXF exported under each Export
+  choice, would settle it (attach them to a GitHub issue). Without `--match-vectorworks`, hidden
   layers are written, with `(hidden)` in the layer name. Their 3D form goes on `<layer> (3D) (hidden)`. A hidden
   class's objects are written on those switched-off layers too, and a viewer shows them only after turning the
   layers on. When Vectorworks exports classes as layers with hidden classes shown, it writes a hidden class's
@@ -31,14 +47,22 @@ proof, differences the scoreboard reads as equal or does not read, and the limit
 - **Text ascent.** A text's insertion point depends on its font's ascent, which the file does not store. The
   default, 0.900, fits the texts of the rosetta corpus. Some documents fit 0.905, and their texts land 0.5 % of the
   text height off; `--text-ascent=0.905` places them.
-- **Turned layers with an offset.** A design layer can store a view of its own and an offset. The export does not
-  apply them, and this is a known difference. The one reference in the corpus that holds such a layer shows the 3D
-  content only with a sheet layer active, so `--match-vectorworks` has no proof for the 3D side.
+- **Turned layers with an offset.** A design layer can store a view of its own and an offset. With
+  `--match-vectorworks`, when the document was saved with a sheet layer active, a design layer whose view turns it
+  out of plan and has an offset is written in 3D on layer `0`, each point at `p M + t`, as the one rosetta reference
+  that holds such layers writes them. When a design layer was active at save, or without `--match-vectorworks`, each
+  design layer stays on its own layer in layer coordinates. A turned layer saved with a design layer active and
+  exported by Vectorworks with its turn applied is not measured.
 - **Viewports inside a group or plug-in on a sheet.** With `--match-vectorworks --vw-export=current-layer` and a
   sheet layer active at save, the export writes in model space only the design layers that the sheet's viewports
-  show. It reads the viewports placed directly on the sheet. A viewport inside a group or a plug-in object on the
-  sheet is not read, so a design layer that only such a viewport shows is left out. No reference export measures
-  this case: none of the rosetta sources places a viewport inside a group or plug-in.
+  show. Both the paper-space viewport writer and the design-layer filter (`sheetShownLayers` in
+  `src/complete_export.zig`) read viewports (type 122) placed directly on the sheet layer. A plug-in object (type
+  86) on a sheet, such as a graphic legend, holds viewports of its own, which show the plug-in's own layers
+  rather than design layers, so the export does not read them. Whether Vectorworks exports a design layer shown only
+  by a viewport inside a plain group (type 11) on a sheet is unmeasured (none of the rosetta sources groups a sheet
+  viewport); the direct-child rule is kept with high confidence, and walking type 11 children in `sheetShownLayers`
+  (`src/complete_export.zig:584`) and `PlanWriter.emitLayer` (`:4764`) flips it if a grouped sheet viewport is
+  reported.
 - **Closed 3D polygons.** A 3D polygon is written closed only when bit 0 of its closed byte is set. Vectorworks
   draws `plugin.combined.13`'s path polygon and `spatial.poly3d.asym` that way. The same rule writes the 5 Bezier
   polygons of the Roadway object in `plugin.combined.13` open. Vectorworks draws those as filled faces, so no

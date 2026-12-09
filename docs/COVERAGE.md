@@ -12,9 +12,9 @@ What `vwx-export dxf` gets right, measured against the DXF (AutoCAD's drawing ex
 
 ## Summary
 
-- **The same drawing as Vectorworks** (`same` in the tables): **435 of 568 comparisons.** Every compared measure is equal, or neither side writes anything.
-- **More than Vectorworks, nothing less** (`more` in the tables): **71 of 568 comparisons.** Everything Vectorworks writes is there, and more: what vwx-export writes on switched-off layers (the content of hidden layers and classes, and the 3D form of an object next to its plan), a layer Vectorworks writes frozen, a solid's edges beside its faces, or the objects of a document where Vectorworks writes none.
-- **Real gaps** (`gap` in the tables): **48 of 568 comparisons.** Vectorworks writes something that vwx-export does not.
+- **The same drawing as Vectorworks** (`same` in the tables): **437 of 568 comparisons.** Every compared measure is equal, or neither side writes anything.
+- **More than Vectorworks, nothing less** (`more` in the tables): **72 of 568 comparisons.** Everything Vectorworks writes is there, and more: what vwx-export writes on switched-off layers (the content of hidden layers and classes, and the 3D form of an object next to its plan), a layer Vectorworks writes frozen, a solid's edges beside its faces, or the objects of a document where Vectorworks writes none.
+- **Real gaps** (`gap` in the tables): **45 of 568 comparisons.** Vectorworks writes something that vwx-export does not.
 - **Vectorworks' own difference** (`theirs` in the tables): **14 of 568 comparisons.** The drawings differ because of how Vectorworks writes its DXF, for the reason given with each one; vwx-export's drawing is not the one that is off.
 
 Every comparison has a class, and each one gives its reason in the list of every comparison below.
@@ -24,10 +24,10 @@ A difference is not always missing support, so this page gives no single percent
 | Profile | What Vectorworks exports | vwx-export flags | Comparisons | `same` | `more` | `gap` | `theirs` | `unclassified` |
 |---|---|---|---:|---:|---:|---:|---:|---:|
 | `dxf.top-plan` | 2D: the Top/Plan view of the visible design layers, hidden content as saved | `--omit-hidden-classes` | 133 | 108 | 17 | 6 | 2 | 0 |
-| `dxf.all-content` | every object, 3D included, hidden content shown, classes as layers | `--classes-as-layers` | 178 | 121 | 23 | 27 | 7 | 0 |
+| `dxf.all-content` | every object, 3D included, hidden content shown, classes as layers | `--classes-as-layers` | 178 | 121 | 24 | 26 | 7 | 0 |
 | `dxf.all-content.design-layers` | the visible design layers in the saved view, hidden content as saved | `--omit-hidden-classes` | 129 | 105 | 16 | 6 | 2 | 0 |
 | `dxf.visible-only` | every object, hidden content as saved, classes as layers | `--omit-hidden-classes --classes-as-layers` | 110 | 88 | 13 | 6 | 3 | 0 |
-| `dxf.all-content.acis-off` | as dxf.all-content, with solids as 3D faces | `--classes-as-layers --vw-acis=0` | 18 | 13 | 2 | 3 | 0 | 0 |
+| `dxf.all-content.acis-off` | as dxf.all-content, with solids as 3D faces | `--classes-as-layers --vw-acis=0` | 18 | 15 | 2 | 1 | 0 | 0 |
 
 ## How a comparison is classified
 
@@ -64,7 +64,7 @@ What a user would notice, with the comparisons that show it. Each is something V
 
 | What is missing or different | Comparisons | Documents |
 |---|---:|---|
-| In mechanical plug-in objects, some parts are drawn as their edges or left out: solids the exporter cannot read yet | 14 | `plugin.combined.01`, `plugin.combined.02`, `plugin.combined.03`, `plugin.combined.04`, `plugin.combined.05a`, `plugin.combined.05ba`, `plugin.combined.06`, `plugin.combined.07`, `plugin.combined.08`, `plugin.combined.09`, `plugin.combined.10`, `plugin.combined.12`, `plugin.combined.13`, `plugin.combined.14` |
+| In mechanical plug-in objects, some parts are drawn as their edges or left out: solids the exporter cannot read yet | 12 | `plugin.combined.01`, `plugin.combined.02`, `plugin.combined.03`, `plugin.combined.04`, `plugin.combined.05a`, `plugin.combined.05ba`, `plugin.combined.06`, `plugin.combined.09`, `plugin.combined.10`, `plugin.combined.12`, `plugin.combined.13`, `plugin.combined.14` |
 | A worksheet's cell text is missing | 5 | `annotation.worksheet.database`, `annotation.worksheet.formula` |
 | A callout's text is missing | 4 | `annotation.callout.single` |
 | A radius dimension's text and leader are placed differently | 4 | `annotation.dimension.radial` |
@@ -72,13 +72,11 @@ What a user would notice, with the comparisons that show it. Each is something V
 | An angle dimension's number is written another way | 4 | `annotation.dimension.angular` |
 | A rounded end marker on a line points about a quarter of a degree off | 3 | `option.markers` |
 | Default export only: a sheet's viewports are left out, as the default export writes design layers rather than the active sheet; with --match-vectorworks the drawings are equal | 2 | `annotation.sheet.multiple` |
+| In mechanical plug-in objects, some parts are drawn as their edges: solids the exporter cannot write as solids yet | 2 | `plugin.combined.07`, `plugin.combined.08` |
 | A complex line type is drawn as a plain line; its repeating pattern is missing | 1 | `option.linetype.complex` |
-| A plug-in object draws its 2D differently: three Welding Symbol texts sit 11.1 mm higher than Vectorworks places them | 1 | `plugin.combined.11` |
 | A solid is drawn as its edges, not as a solid | 1 | `solid.cylinder.subtract_sphere` |
 | Default export only: a sheet's title block is left out, as the default export writes design layers rather than the active sheet; with --match-vectorworks the drawings are equal, the title block's fields included | 1 | `annotation.title_block.single` |
 | Default export only: a sheet's two viewports are left out, as the default export writes design layers rather than the active sheet | 1 | `annotation.viewport.hidden_line` |
-| With the no-solids setting the solid is missing | 1 | `solid.sweep.circle` |
-| With the no-solids setting, a lofted surface is written as an exact 3D solid, not as 3D faces | 1 | `nurbs.loft.closed` |
 | With the no-solids setting, a solid's 3D faces are missing and only its edges are drawn | 1 | `solid.cylinder.subtract_sphere` |
 
 ## By kind of object
@@ -146,7 +144,7 @@ A kind is the first two parts of the case name. The 2D column is profile `dxf.to
 | `planar.polyline` | 1 | 1 same | 1 same |
 | `planar.rect` | 1 | 1 same | 1 same |
 | `planar.rrect` | 1 | 1 same | 1 same |
-| `plugin.combined` | 15 | - | 15 gap |
+| `plugin.combined` | 15 | - | 1 more, 14 gap |
 | `plugin.hidden_class` | 1 | 1 same | 1 more |
 | `resource.class` | 2 | 2 same | 1 same, 1 more |
 | `resource.folder` | 1 | 1 same | 1 same |
@@ -188,21 +186,22 @@ A kind is the first two parts of the case name. The 2D column is profile `dxf.to
 | 81 | graphic | omitted | missing_dxf_mapping | td81 light: no LIGHT writer | 1 | 1 | `spatial.light.point` |
 | 24 | object | omitted | missing_decoder | uneven_levels; wire no_result | 1 | 1 | `plugin.combined.11` |
 | 24 | object | omitted | missing_topology | degenerate; wire no_result | 15 | 1 | `plugin.combined.14` |
-| 34 | object | omitted | missing_topology | bad_sections; spline_solid declined: wire_only face_loop; wire section_absent | 3 | 3 | `plugin.combined.06` |
-| 34 | object | omitted | missing_topology | no_result; wire no_result | 12 | 4 | `plugin.combined.02` |
+| 34 | object | fallback | missing_topology | no_result; lattice cells as 144 3DFACE | 1 | 1 | `plugin.combined.13` |
+| 34 | object | fallback | missing_topology | no_result; lattice cells as 15 3DFACE | 1 | 1 | `plugin.combined.10` |
+| 34 | object | fallback | missing_topology | no_result; lattice cells as 150 3DFACE | 4 | 1 | `plugin.combined.12` |
+| 34 | object | fallback | missing_topology | no_result; lattice cells as 27 3DFACE | 5 | 1 | `plugin.combined.12` |
+| 34 | object | fallback | missing_topology | no_result; lattice cells as N 3DFACE | 1 | 1 | `plugin.combined.02` |
 | 38 | object | omitted | missing_topology | no_result; wire no_result | 16 | 3 | `plugin.combined.10` |
+| 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: pcurve_foot; b_surface faces 2 of 7 meshed with N points, deviation 8.532e-3 mm sampled. 2 faces over the point budget and 8 other faces as wire. proved bound 4.746e0 mm, loop distance 1.875e-12 mm, dropped 0 zero-area triangles | 1 | 1 | `plugin.combined.08` |
 | 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only chart_closed | 2 | 2 | `plugin.combined.04` |
 | 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only edge_ends | 1 | 1 | `plugin.combined.02` |
 | 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only fit_nodes | 3 | 2 | `plugin.combined.02` |
 | 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only fit_normal | 1 | 1 | `plugin.combined.05a` |
 | 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only intersection_edge | 1 | 1 | `solid.cylinder.subtract_sphere` |
 | 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only lump_ring | 1 | 1 | `plugin.combined.01` |
-| 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only pcurve_foot | 1 | 1 | `plugin.combined.05a` |
+| 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only pcurve_foot | 2 | 2 | `plugin.combined.05a` |
 | 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only ring_cone | 2 | 1 | `plugin.combined.04` |
-| 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only ring_cylinder | 4 | 3 | `plugin.combined.03` |
 | 84 | object | fallback | missing_decoder | curved_face; spline_solid declined: wire_only ring_edge | 1 | 1 | `plugin.combined.12` |
-| 84 | object | fallback | missing_decoder | curved_wire; spline_solid declined: wire_only ring_cylinder | 1 | 1 | `plugin.combined.10` |
-| 84 | object | omitted | missing_topology | xt_unreadable; wire xt_unreadable | 4 | 2 | `plugin.combined.07` |
 | 85 | object | fallback | missing_decoder | td85 cached_mesh points=65 faces=65 triangles=126; spline_solid declined: td95_solid_no_result | 4 | 4 | `ix.spatial.156868e1946a` |
 | 111 | object | fallback | missing_dxf_mapping | trim of td113 N: td113 curved spline_solid net=2x2 degree=1x1 rational=false edges=1 singular=0,0 | 7 | 4 | `plugin.combined.07` |
 | 111 | object | fallback | missing_dxf_mapping | trim of td113 N: td113 curved trim_polygon sampled deviation=3.357e-3 mm points=34 triangles=32 dropped=0; spline_solid declined: curved_loops | 2 | 1 | `plugin.combined.05a` |
@@ -214,8 +213,8 @@ A kind is the first two parts of the case name. The 2D column is profile `dxf.to
 | 111 | object | omitted | missing_topology | trim of td113 N: target omitted. td113 trim_domain; spline_solid declined: trim_domain | 2 | 1 | `ix.mech.rational-surface-trim-hole-units` |
 | 113 | object | fallback | missing_dxf_mapping | td113 curved trim_polygon sampled deviation=3.357e-3 mm points=34 triangles=32 dropped=0; spline_solid declined: curved_loops | 2 | 1 | `plugin.combined.05a` |
 | 113 | object | fallback | missing_dxf_mapping | td113 curved trim_polygon sampled deviation=7.822e-3 mm points=32 triangles=30 dropped=0; spline_solid declined: curved_twist | 1 | 1 | `plugin.combined.07` |
+| 113 | object | fallback | missing_dxf_mapping | td113 untrimmed rectangle_grid sampled deviation=1.297e-1 mm points=N triangles=N dropped=0; spline_solid declined: closed_singular | 1 | 1 | `plugin.combined.10` |
 | 113 | object | omitted | missing_topology | td113 trim_domain; spline_solid declined: trim_domain | 1 | 1 | `ix.mech.rational-surface-trim-hole-units` |
-| 113 | object | omitted | resource_limit | td113 tolerance_not_reached: the mesh within 0.01 mm needs more than N grid points. N is the face budget; spline_solid declined: closed_singular | 1 | 1 | `plugin.combined.10` |
 
 ## Known gaps
 
@@ -228,18 +227,34 @@ proof, differences the scoreboard reads as equal or does not read, and the limit
   objects and records, and the lines, 2D loci, rectangles, polygons, polylines, rounded rectangles, arcs, end markers,
   texts and extrudes of a Vectorworks 2008 document (format tokens `VW12.5` and `VW13.0`), and leaves out the other
   record types and what sits inside unmapped containers. Its nodes have a 40-byte header and shorter records
-  (docs/format/nodes.md). Layer name and scale are read, while layer kind and visibility are not read in that layout,
-  so every layer is a visible design layer, and the report names each record type that is not read, with its count.
-  `solid` and `visible` exit 2 on it. `info` and `sections` read its header, and `decode` reads its node chain, and all 15 documents published in https://github.com/brudgers/VectorScriptTools (Unlicense)
+  (docs/format/nodes.md). Layer name, scale, kind (`1` design, `2` sheet at body `+518`), visibility (`0` visible, `-1`
+  hidden at body `+172`) and the active-layer bit (header `+19`) are read, and the report names each record type that is
+  not read, with its count. Those kind, visibility and active values separate the 9 sheet layers and 2 hidden design
+  layers from the other layers across the 47 layers of the 15 published documents with no exception, and Vectorworks
+  2027 Viewer's layer list shows the same kind, visibility and active layer on two of them (`kludgebuttons.vwx` and
+  `Icon drawing.vwx`); no Vectorworks 2008 DXF export of these documents is available, and one that disagrees would
+  change these offsets in `appendLayer2008` (`src/vwx_container.zig`).
+  `solid` and `visible` exit 2 on it. `info` and `sections` read its header, and `decode` reads its node chain, and all
+  15 documents published in https://github.com/brudgers/VectorScriptTools (Unlicense)
   decode to the end of the file. Six of them hold empty header-only nodes of type 128 after rectangles, whose
   purpose is not read; `decode` leaves them out and counts them. The documents measured against Vectorworks'
   own DXF span format tokens `VW20.0.2` to `VW24.0.0`, and two published `VW20.0.1` documents decode; other
   versions are untested.
+- **Marker scale of Pascal-layout layers.** Dimension and end markers take their size from the layer's scale. In the
+  Pascal-layout layer record of a Vectorworks 2008 document and of the `VW20`/`VW21` documents that use it, that scale
+  is read at `+248` (`src/complete_export.zig`), where `tests/public/vw2008-kludgemacor.vwx` holds 0.0 and
+  `tests/public/vw2016-marionette-circle.vwx` holds 5.3e-315, a value next to 0. With 0, dimension markers are left out
+  (`dimensionEnds` in `src/record_attrs.zig` needs a scale above 0); with the second value, markers would be drawn at
+  about 0 size. Neither file draws a dimension or an end marker, so no output shows it. Both records hold 1.0 at `+300`,
+  where the Vectorworks 2008 scale for `$LTSCALE` is read (`findLayerName` in `src/vwx_container.zig`). A document of
+  either layout with dimensions or arrows would show which offset holds the marker scale (attach it to a GitHub issue).
 - **Hidden content.** With `--match-vectorworks`, design layers saved hidden are left out, as Vectorworks' DXF
-  export does with Export set to All Visible Design Layers (`container.layer.hidden_design`). Vectorworks can also
-  export with All Design Layers; how it writes hidden layers then is not verifiable here, because no reference made
-  with that setting is in the corpus. A document with a hidden design layer holding an object, with its DXF exported
-  under each Export choice, would settle it: attach them to a GitHub issue. Without `--match-vectorworks`, hidden
+  export does with Export set to All Visible Design Layers (`container.layer.hidden_design`). With
+  `--match-vectorworks --vw-export=all-design`, saved-hidden design layers are written as visible DXF layers, with no
+  `(hidden)` suffix (`exportDxf` in `src/complete_export.zig`). Whether Vectorworks' All Design Layers dialog setting
+  leaves those layers on or turns them off (`flag 70`) in the DXF table is unmeasured against a rosetta All Design
+  Layers reference: a document with a hidden design layer holding an object, with its DXF exported under each Export
+  choice, would settle it (attach them to a GitHub issue). Without `--match-vectorworks`, hidden
   layers are written, with `(hidden)` in the layer name. Their 3D form goes on `<layer> (3D) (hidden)`. A hidden
   class's objects are written on those switched-off layers too, and a viewer shows them only after turning the
   layers on. When Vectorworks exports classes as layers with hidden classes shown, it writes a hidden class's
@@ -249,14 +264,22 @@ proof, differences the scoreboard reads as equal or does not read, and the limit
 - **Text ascent.** A text's insertion point depends on its font's ascent, which the file does not store. The
   default, 0.900, fits the texts of the rosetta corpus. Some documents fit 0.905, and their texts land 0.5 % of the
   text height off; `--text-ascent=0.905` places them.
-- **Turned layers with an offset.** A design layer can store a view of its own and an offset. The export does not
-  apply them, and this is a known difference. The one reference in the corpus that holds such a layer shows the 3D
-  content only with a sheet layer active, so `--match-vectorworks` has no proof for the 3D side.
+- **Turned layers with an offset.** A design layer can store a view of its own and an offset. With
+  `--match-vectorworks`, when the document was saved with a sheet layer active, a design layer whose view turns it
+  out of plan and has an offset is written in 3D on layer `0`, each point at `p M + t`, as the one rosetta reference
+  that holds such layers writes them. When a design layer was active at save, or without `--match-vectorworks`, each
+  design layer stays on its own layer in layer coordinates. A turned layer saved with a design layer active and
+  exported by Vectorworks with its turn applied is not measured.
 - **Viewports inside a group or plug-in on a sheet.** With `--match-vectorworks --vw-export=current-layer` and a
   sheet layer active at save, the export writes in model space only the design layers that the sheet's viewports
-  show. It reads the viewports placed directly on the sheet. A viewport inside a group or a plug-in object on the
-  sheet is not read, so a design layer that only such a viewport shows is left out. No reference export measures
-  this case: none of the rosetta sources places a viewport inside a group or plug-in.
+  show. Both the paper-space viewport writer and the design-layer filter (`sheetShownLayers` in
+  `src/complete_export.zig`) read viewports (type 122) placed directly on the sheet layer. A plug-in object (type
+  86) on a sheet, such as a graphic legend, holds viewports of its own, which show the plug-in's own layers
+  rather than design layers, so the export does not read them. Whether Vectorworks exports a design layer shown only
+  by a viewport inside a plain group (type 11) on a sheet is unmeasured (none of the rosetta sources groups a sheet
+  viewport); the direct-child rule is kept with high confidence, and walking type 11 children in `sheetShownLayers`
+  (`src/complete_export.zig:584`) and `PlanWriter.emitLayer` (`:4764`) flips it if a grouped sheet viewport is
+  reported.
 - **Closed 3D polygons.** A 3D polygon is written closed only when bit 0 of its closed byte is set. Vectorworks
   draws `plugin.combined.13`'s path polygon and `spatial.poly3d.asym` that way. The same rule writes the 5 Bezier
   polygons of the Roadway object in `plugin.combined.13` open. Vectorworks draws those as filled faces, so no
@@ -632,7 +655,7 @@ an object that no design layer places. Each row gives the source offset, the nod
 | `nurbs.from_conversion.extrude` | `dxf.top-plan` | `same` | every column equal |
 | `nurbs.from_conversion.extrude` | `dxf.visible-only` | `same` | every column equal |
 | `nurbs.loft.closed` | `dxf.all-content` | `same` | every column equal |
-| `nurbs.loft.closed` | `dxf.all-content.acis-off` | `gap` | with the no-solids setting, a lofted surface is written as an exact 3D solid, not as 3D faces (measured) |
+| `nurbs.loft.closed` | `dxf.all-content.acis-off` | `same` | the same surface as 3D faces, meshed finer (19,920 faces where Vectorworks writes 288): all 182 of Vectorworks' vertices lie within 0.073 mm of vwx-export's mesh. Vectorworks' own facets sag up to 3.0 mm from the surface, and its header box is the box of the cached edges, which the faces pass by up to 0.18 mm (measured) |
 | `nurbs.loft.closed` | `dxf.all-content.design-layers` | `same` | every column equal |
 | `nurbs.loft.closed` | `dxf.top-plan` | `same` | every column equal |
 | `nurbs.loft.closed` | `dxf.visible-only` | `same` | every column equal |
@@ -720,11 +743,11 @@ an object that no design layer places. Each row gives the source offset, the nod
 | `plugin.combined.05a` | `dxf.all-content` | `gap` | in mechanical plug-in objects, some parts are drawn as their edges or left out: solids the exporter cannot read yet (the report rows below list them) (measured) |
 | `plugin.combined.05ba` | `dxf.all-content` | `gap` | in mechanical plug-in objects, some parts are drawn as their edges or left out: solids the exporter cannot read yet (the report rows below list them) (measured) |
 | `plugin.combined.06` | `dxf.all-content` | `gap` | in mechanical plug-in objects, some parts are drawn as their edges or left out: solids the exporter cannot read yet (the report rows below list them) (measured) |
-| `plugin.combined.07` | `dxf.all-content` | `gap` | in mechanical plug-in objects, some parts are drawn as their edges or left out: solids the exporter cannot read yet (the report rows below list them) (measured) |
-| `plugin.combined.08` | `dxf.all-content` | `gap` | in mechanical plug-in objects, some parts are drawn as their edges or left out: solids the exporter cannot read yet (the report rows below list them) (measured) |
+| `plugin.combined.07` | `dxf.all-content` | `gap` | in mechanical plug-in objects, some parts are drawn as their edges: solids the exporter cannot write as solids yet (the report rows below list them) (measured) |
+| `plugin.combined.08` | `dxf.all-content` | `gap` | in mechanical plug-in objects, some parts are drawn as their edges: solids the exporter cannot write as solids yet (the report rows below list them) (measured) |
 | `plugin.combined.09` | `dxf.all-content` | `gap` | in mechanical plug-in objects, some parts are drawn as their edges or left out: solids the exporter cannot read yet (the report rows below list them) (measured) |
 | `plugin.combined.10` | `dxf.all-content` | `gap` | in mechanical plug-in objects, some parts are drawn as their edges or left out: solids the exporter cannot read yet (the report rows below list them) (measured) |
-| `plugin.combined.11` | `dxf.all-content` | `gap` | a plug-in object draws its 2D differently: three Welding Symbol texts sit 11.1 mm higher than Vectorworks places them (measured) |
+| `plugin.combined.11` | `dxf.all-content` | `more` | the default export also writes the 3D form of a hybrid object, on a switched-off layer; with --match-vectorworks the drawings are equal (measured) |
 | `plugin.combined.12` | `dxf.all-content` | `gap` | in mechanical plug-in objects, some parts are drawn as their edges or left out: solids the exporter cannot read yet (the report rows below list them) (measured) |
 | `plugin.combined.13` | `dxf.all-content` | `gap` | in mechanical plug-in objects, some parts are drawn as their edges or left out: solids the exporter cannot read yet (the report rows below list them) (measured) |
 | `plugin.combined.14` | `dxf.all-content` | `gap` | in mechanical plug-in objects, some parts are drawn as their edges or left out: solids the exporter cannot read yet (the report rows below list them) (measured) |
@@ -827,7 +850,7 @@ an object that no design layer places. Each row gives the source offset, the nod
 | `solid.sphere.union_offset` | `dxf.all-content` | `theirs` | the same two spheres, centres and radii equal; Vectorworks' intersection edge lies 0.033 mm off its own spheres, vwx-export's lies on both (edges 0.035 mm apart). The boxes differ because the box is taken over the vertices, and the two files split that circular edge at different points (vwx-export 3 vertices, Vectorworks 4) (measured) |
 | `solid.sphere.union_offset` | `dxf.all-content.acis-off` | `same` | the same solid as 3D faces, meshed finer (1,984 faces where Vectorworks writes 1,057): all 906 of Vectorworks' vertices lie within 0.055 mm of vwx-export's mesh, inside the 0.1 mm both meshes keep to the spheres (Vectorworks' own facets sag 0.04 to 0.1 mm). vwx-export writes no edge beside the faces (measured) |
 | `solid.sweep.circle` | `dxf.all-content` | `theirs` | the same solid, written as an exact spline 3DSOLID where Vectorworks writes 1664 3DFACE even with solids on: its one curved face is a spun surface (XT type 68), a circle turned about an axis as far from its centre as its radius, a horn torus. The solid's box, x 5.5..22.5, y -2.0..6.5, z -8.5..8.5, equals the box of Vectorworks' faces, and so does the header extent (measured) |
-| `solid.sweep.circle` | `dxf.all-content.acis-off` | `gap` | with the no-solids setting the solid is missing (Vectorworks writes 1664 3DFACE; vwx-export writes nothing): its one curved face is a spun surface (XT type 68), a circle turned about an axis as far from its centre as its radius, a horn torus, which vwx-export writes as a solid but does not mesh into faces (measured) |
+| `solid.sweep.circle` | `dxf.all-content.acis-off` | `same` | the same solid as 3D faces, meshed finer (1856 faces where Vectorworks writes 1664): all 1489 of Vectorworks' vertices lie within 0.075 mm of vwx-export's mesh, whose facets sag at most 0.075 mm from the horn torus (Vectorworks' own facets sag 0.039 mm). vwx-export writes no edge beside the faces (measured) |
 | `solid.tapered_extrude.circle` | `dxf.all-content` | `same` | the same three solids: every surface point lies within 0.0012 mm of the other file's, and the volumes agree to 1 part in 11,000. The cone's seam is on the opposite side of its axis, which moves its vertices 8.9 mm. Vectorworks' header extent reaches 6.971 mm beyond every entity it draws in y; in x the two headers are equal (measured) |
 | `solid.tapered_extrude.circle` | `dxf.all-content.acis-off` | `same` | the same solid as 3D faces, meshed finer (556 faces where Vectorworks writes 132): every vertex of Vectorworks' mesh lies on vwx-export's within 0.020 mm (measured) |
 | `spatial.extrude.asym` | `dxf.all-content` | `same` | every column equal |

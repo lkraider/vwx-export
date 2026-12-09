@@ -20,12 +20,14 @@ relies on are in [docs/format/](docs/format/), one file per topic.
 
 ## Install
 
-Each release of this repository has one archive per platform: Linux on x86_64 and aarch64 (static
-builds), macOS on x86_64 and aarch64, and Windows on x86_64. The Windows build is untested: it compiles,
-but no test has run on Windows yet, and reports of what works or fails there are welcome as issues or pull
-requests. Each `vwx-export-<version>-<arch>-<os>.tar.gz` holds the binary (`vwx-export.exe` on Windows),
-README.md, LICENSE, LICENSE-docs and NOTICE. The archives are not signed; `SHA256SUMS`, attached to the
-same release, lists the SHA-256 of each one.
+Each release of this repository has one archive per platform: Linux on x86_64 and aarch64 (static builds),
+macOS on x86_64 and aarch64, and Windows on x86_64. On Windows x86_64 the CI runs the same `tools/check.sh`
+as on Linux and macOS, with the same result: the unit tests, the exit statuses and the 568 rosetta
+comparisons pass. These checks run the binary from scripts, on the test documents of this repository;
+reports of what works or fails in other use on Windows are welcome as issues or pull requests. Each
+`vwx-export-<version>-<arch>-<os>.tar.gz` holds the binary (`vwx-export.exe` on Windows), README.md,
+LICENSE, LICENSE-docs and NOTICE. The archives are not signed; `SHA256SUMS`, attached to the same release,
+lists the SHA-256 of each one.
 
 ```sh
 grep vwx-export-<version>-<arch>-<os>.tar.gz SHA256SUMS | sha256sum -c   # on macOS: shasum -a 256 -c
@@ -47,7 +49,8 @@ zig build                  # the binary is zig-out/bin/vwx-export
 ```
 
 Zig 0.16.0 is the only requirement. The default build is ReleaseFast, Zig's optimised build mode.
-`zig build -Doptimize=Debug` builds for a debugger.
+`zig build -Doptimize=Debug` builds for a debugger. The examples below call `vwx-export`: put `zig-out/bin` on
+`PATH`, or write `./zig-out/bin/vwx-export`.
 
 ## Use
 
@@ -55,9 +58,10 @@ Zig 0.16.0 is the only requirement. The default build is ReleaseFast, Zig's opti
 vwx-export dxf in.vwx out.dxf
 ```
 
-writes the DXF, prints one line on stdout that counts what it wrote, and writes a report on stderr: one
-JSON row for each object it left out or approximated, then a summary row. [docs/DXF.md](docs/DXF.md)
-describes the output:
+writes the DXF and prints on stdout a line that counts what it wrote, then its extents. On stderr it writes the
+warnings about the input as plain lines, then the report: one JSON row for each object it left out or approximated
+and for each diagnostic, the `parts` rows of the source nodes it reached, and a summary row.
+[docs/DXF.md](docs/DXF.md) describes the output:
 - the layers, including the off layers for hidden content;
 - the blocks;
 - each entity type;
@@ -66,7 +70,8 @@ describes the output:
   (the default export meshes within 0.01 mm);
 - the report.
 
-`vwx-export help` lists every command and option. The other commands read a document without converting it:
+`vwx-export help` lists every command, and `vwx-export <command> --help` gives one command's arguments, options,
+output and exit status, such as `vwx-export dxf --help`. The other commands read a document without converting it:
 
 | Command | What it prints or writes |
 |---|---|
@@ -75,12 +80,15 @@ describes the output:
 | `vwx-export decode in.vwx [--list] [--dump=out]` | the decoded body; `--dump` writes the node stream that every report offset refers to |
 | `vwx-export strings in.vwx` | the document's strings |
 | `vwx-export media in.vwx outdir` | the embedded PNG resources |
-| `vwx-export points in.vwx out.obj` | the embedded 3D point arrays, as OBJ |
+| `vwx-export points in.vwx out.obj` | the embedded 3D point arrays, as OBJ; with no array to write, no file |
 | `vwx-export visible in.vwx` | the drawable nodes on design layers |
-| `vwx-export solid in.vwx ...` | the solid owners the export reads, as JSON Lines |
-| `vwx-export audit`, `vwx-export diff`, `vwx-export digests` | read a DXF: counts and digests, and one DXF against another |
+| `vwx-export solid in.vwx --td=24 --td=84` | the solid owners the export reads, as JSON Lines; it needs at least one selector: `--td=24\|84` (every extrusion or every CSG tree), `--at=OFF` (the node at that offset) or `--ref=N` (every node whose u16 at +0x1a is N) |
+| `vwx-export audit ours.dxf [--ref=ref.dxf]` | the counts, blocks, extents and digests of a DXF, or of the export of a `.vwx`; `--ref=` compares them with a reference DXF |
+| `vwx-export diff ours.dxf ref.dxf` | what a viewer sees in one DXF against another: entities per type and layer, and artifacts |
+| `vwx-export digests file.dxf` | a short deterministic digest of a DXF's geometry, then a check of its SOLID entities |
 
-Every command prints a `timings` block on stderr.
+A command that runs to its end prints a `timings` block on stderr. `help`, `<command> --help`, a usage error and a
+command that stops on an error print none.
 
 To get a DWG (AutoCAD's native format), convert the DXF with [LibreDWG](https://www.gnu.org/software/libredwg/),
 the GNU library for DWG files:
@@ -95,14 +103,14 @@ vwx-export is checked against the DXF that Vectorworks 2027 itself writes, over 
 documents, each exported with up to 5 of Vectorworks' DXF export settings. One document in one setting is a
 comparison, 568 in all, and each one has a class with its reason.
 
-- **The same drawing as Vectorworks: 435 of 568.** Every compared measure is equal, or the drawn objects match
+- **The same drawing as Vectorworks: 437 of 568.** Every compared measure is equal, or the drawn objects match
   and only naming, polygon start points, the DXF header's extent box, a mesh's fineness or where a solid's seam
   lies differs.
-- **More than Vectorworks, nothing less: 71 of 568.** vwx-export also writes what Vectorworks leaves out or
+- **More than Vectorworks, nothing less: 72 of 568.** vwx-export also writes what Vectorworks leaves out or
   hides: hidden layers and classes on switched-off layers, the 3D form of an object next to its plan, a layer
   Vectorworks writes frozen, or a solid's edges beside its faces. `--match-vectorworks` leaves out what goes on
   switched-off layers.
-- **Real gaps: 48 of 568.** Vectorworks draws something that vwx-export does not, or draws differently:
+- **Real gaps: 45 of 568.** Vectorworks draws something that vwx-export does not, or draws differently:
   - parts of mechanical plug-in objects, and some curved or combined solids, drawn as edges or left out;
   - the contents of viewports;
   - the text of callouts and worksheet cells;

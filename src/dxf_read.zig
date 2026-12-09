@@ -2020,7 +2020,7 @@ pub fn deficitPath(env: ?[]const u8, flag: ?[]const u8) ?[]const u8 {
     return env;
 }
 
-pub fn cmdDxfTools(gpa: Allocator, io: Io, cmd: []const u8, path: []const u8, data: []const u8, args: *std.process.Args.Iterator, out: *Out, env_deficit: ?[]const u8) !u8 {
+pub fn cmdDxfTools(gpa: Allocator, io: Io, cmd: []const u8, path: []const u8, data: []const u8, args: *main.ArgIter, out: *Out, env_deficit: ?[]const u8) !u8 {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -2032,6 +2032,7 @@ pub fn cmdDxfTools(gpa: Allocator, io: Io, cmd: []const u8, path: []const u8, da
     var geom = true;
     var solid = true;
     var rows_side: ?bool = null;
+    if (std.mem.eql(u8, cmd, "diff")) second = args.path();
     while (args.next()) |arg| {
         if (std.mem.eql(u8, arg, "--check")) {
             o.check = true;
@@ -2054,14 +2055,13 @@ pub fn cmdDxfTools(gpa: Allocator, io: Io, cmd: []const u8, path: []const u8, da
                 return usage(io);
             }
             solid = false;
-        } else if (std.mem.eql(u8, cmd, "diff") and second == null and !std.mem.startsWith(u8, arg, "--")) {
-            second = arg;
         } else {
             eprint(io, "vwx-export: error: {s} does not take {s}\n", .{ cmd, arg });
             return usage(io);
         }
     }
 
+    if (main.args_only) return 0;
     // `vwx-export audit <file.vwx>` exports the document as `vwx-export dxf` does by default, and audits that DXF.
     var ours_raw = data;
     var ours_name = path;
@@ -3200,6 +3200,44 @@ pub fn testRepeatedNode(td: u8, size: u32, dupes: *usize) !usize {
 pub const test_plate = [4]f64{ 0, 0, 450, 575 };
 
 pub const test_slot = [4]f64{ 100, 100, 200, 400 };
+
+test "emitContainerDefinition: a white rounded rectangle in a group writes its WIPEOUT of 261 vertices before its SPLINE" {
+    const a = std.testing.allocator;
+    for ([_]u16{ 256, 0x04ea }) |colour| {
+        var s = TestStream{};
+        defer s.deinit();
+        const layer = try s.node(128, 31);
+        const root = try s.node(min_node_size, 11);
+        const rb = try s.node(unsup_nodes.rbox_size, unsup_nodes.rbox_type);
+        for ([_]struct { usize, f64 }{
+            .{ 104, 20 }, .{ 112, -50 }, .{ 120, -20 }, .{ 128, 50 }, .{ 140, -20 }, .{ 148, -50 },
+            .{ 156, 0 },  .{ 164, 1 },   .{ 172, 100 }, .{ 180, 40 }, .{ 188, 10 },  .{ 196, 30 },
+        }) |f| s.put(rb + f[0], f[1]);
+        std.mem.writeInt(i32, s.buf.items[rb + 0x50 ..][0..4], 2, .little);
+        std.mem.writeInt(u16, s.buf.items[rb + 0x58 ..][0..2], colour, .little);
+        std.mem.writeInt(i32, s.buf.items[rb + 0x64 ..][0..4], 1, .little);
+        try s.end();
+        var tree = try parseTree(a, s.buf.items);
+        defer testFreeTree(&tree);
+        var tw = TestWalk.init();
+        defer tw.deinit();
+        try tw.classes.put(0, layer);
+        var blocks = [_]BlockDef{.{ .addr = root, .container = true }};
+        var ctx = tw.walk(s.buf.items, &tree, &.{}, &blocks);
+        var out: std.Io.Writer.Allocating = .init(a);
+        defer out.deinit();
+        const n = try emitContainerDefinition(&out.writer, &ctx, root, 0, 0);
+        const o = out.written();
+        const white = colour == 256;
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, o, "\nSPLINE\n"));
+        try std.testing.expectEqual(@as(usize, if (white) 1 else 0), std.mem.count(u8, o, "\nWIPEOUT\n"));
+        try std.testing.expectEqual(@as(usize, if (white) 2 else 1), n);
+        if (white) {
+            try std.testing.expect(std.mem.indexOf(u8, o, "\n71\n2\n91\n261\n") != null);
+            try std.testing.expect(std.mem.indexOf(u8, o, "\nWIPEOUT\n").? < std.mem.indexOf(u8, o, "\nSPLINE\n").?);
+        }
+    }
+}
 
 test "emitPluginDefinition: a contour outside its owner is no hole, so a white owner writes one WIPEOUT and a grey owner one path" {
     for ([_]u16{ 256, 340 }) |colour| {
@@ -5186,7 +5224,7 @@ pub const TestComplete = struct {
             if (stream[off + layer_name_offsets[0] - layer_kind_before_name] != 1) continue;
             var L = DxfLayer{ .node = off };
             L.setName("L");
-            L.hidden = std.mem.readInt(i16, stream[off + layer_hidden_at ..][0..2], .little) == -1;
+            L.hidden = main.layerHidden(stream, off);
             L.z = coord(stream, off + layerZAt(layer_name_offsets[0]));
             L.view = view;
             try t.layers.append(a, L);
@@ -5222,6 +5260,7 @@ pub const TestComplete = struct {
             .colours = findColourTable(stream),
             .spline_solids = spline_solids,
             .plan_layers = plan,
+            .sheet_active = view != null and hidden == .match,
             .face_tol = main.faceTol(c.acis),
         };
         if (view != null and !plan and hidden != .match) t.cx.view_rule = viewAlways;
@@ -5449,6 +5488,28 @@ test "complete export: a symbol that draws 3D only gets no plan block, and a hyb
     try std.testing.expect(!t.cx.drawsOnly3d(@intCast(c.tree.by_off.get(hybrid).?)));
 }
 
+test "complete export: with --match-vectorworks a group that holds 3D in a hybrid symbol writes its 2D, and the symbol's own 2D stays its plan" {
+    var c = TestCensus.init();
+    defer c.deinit();
+    _ = try c.layer(1, 1);
+    _ = try testCompleteInst(&c, 10, test_identity, .{ 0, 0, 0 });
+    try c.s.end();
+    // Hybrid: a plan polyline and a box. A group holds a second box and a polyline.
+    _ = try c.container(16, 10);
+    _ = try c.s.profile(&.{ .{ 0, 0, 0 }, .{ 40, 0, 0 }, .{ 40, 30, 0 } });
+    _ = try c.box();
+    _ = try c.container(11, 12);
+    _ = try c.box();
+    _ = try c.s.profile(&.{ .{ 0, 0, 0 }, .{ 5, 0, 0 }, .{ 5, 5, 0 } });
+    try c.s.end();
+    try c.s.end();
+    try c.finish(16, &.{});
+    const t = try TestComplete.runWith(&c, &.{}, 0, .match, false);
+    defer t.deinit();
+    try std.testing.expectEqual(@as(usize, 1), t.cx.c.alternate_2d);
+    try std.testing.expectEqual(@as(usize, 1), TestComplete.count(t.blks.written(), "0\nLWPOLYLINE\n") + TestComplete.count(t.blks.written(), "0\nPOLYLINE\n"));
+}
+
 test "complete export: a symbol whose 2D is all in a hidden class stays a hybrid with --match-vectorworks" {
     var c = TestCensus.init();
     defer c.deinit();
@@ -5465,6 +5526,36 @@ test "complete export: a symbol whose 2D is all in a hidden class stays a hybrid
     const t = try TestComplete.runWith(&c, &.{.{ 50, co, "C" }}, mesh_document_entries, .match, false);
     defer t.deinit();
     try std.testing.expect(!t.cx.drawsOnly3d(@intCast(c.tree.by_off.get(def).?)));
+}
+
+test "dxf: a line after a header-only type-128 node is written; after a node of type 129 the export is partial" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_]u8{ 128, 129 }) |td| {
+        var c = TestCensus.init();
+        defer c.deinit();
+        _ = try c.layer(1, 1);
+        _ = try testCompleteLine(&c, 0, 0, 10, 0);
+        // As a Vectorworks 2023 body holds it: 80 bytes, no node marker, 0x40 at +31 and a 16-byte value at +56.
+        const skip = try c.s.node(min_node_size, td);
+        c.s.buf.items[skip + 31] = 0x40;
+        @memset(c.s.buf.items[skip + 56 ..][0..16], 0xa5);
+        // The second line follows the dropped node; its owner at +0x26 is the layer's address.
+        const second = try testCompleteLine(&c, 0, 5, 10, 5);
+        try c.s.end();
+        try c.s.end();
+        try std.testing.expect(second > skip);
+        if (td == 128) {
+            const dxf = try testExportDocument(a, c.s.buf.items, .{});
+            try std.testing.expectEqual(@as(usize, 2), TestComplete.count(dxf, "0\nLINE\n"));
+        } else {
+            // `extent_out` keeps the export quiet, so the test writes nothing to stderr.
+            var box: [4]f64 = undefined;
+            const quiet = PointOptions{ .extent_out = &box };
+            try std.testing.expectError(error.NodeChainBroken, testExportDocument(a, c.s.buf.items, quiet));
+        }
+    }
 }
 
 test "dxf: a 3D-only plug-in writes no '(2D)' block, and a hybrid symbol writes one" {
@@ -5507,6 +5598,193 @@ test "dxf: a 3D-only plug-in writes no '(2D)' block, and a hybrid symbol writes 
         const dxf = try testExportDocument(a, c.s.buf.items, .{});
         try std.testing.expect(TestComplete.count(dxf, " (2D)\n") > 0);
     }
+    {
+        // A design layer saved hidden holds a box. `--match-vectorworks` alone leaves it out;
+        // `--match-vectorworks --vw-export=all-design` writes it on the layer, visible.
+        var c = TestCensus.init();
+        defer c.deinit();
+        const hl = try c.layer(1, 1);
+        std.mem.writeInt(i16, c.s.buf.items[hl + layer_hidden_at ..][0..2], -1, .little);
+        _ = try c.box();
+        try c.s.end();
+        try c.s.end();
+        const match_only = try testExportDocument(a, c.s.buf.items, .{ .keep_hidden = false });
+        try std.testing.expectEqual(@as(usize, 0), TestComplete.count(match_only, "0\n3DSOLID\n"));
+        const all_design = try testExportDocument(a, c.s.buf.items, .{ .keep_hidden = false, .all_design = true });
+        try std.testing.expectEqual(@as(usize, 1), TestComplete.count(all_design, "0\n3DSOLID\n"));
+        try std.testing.expectEqual(@as(usize, 0), TestComplete.count(all_design, " (hidden)\n"));
+    }
+    {
+        // With an active sheet layer, `--match-vectorworks --vw-export=current-layer` names the
+        // paper layout after the sheet in ACAD_LAYOUT (entries in case-insensitive name order)
+        // and AcDbLayout, unless the sheet name is "Model" (case-insensitively), which keeps
+        // "Layout1"; other modes keep "Layout1".
+        for ([_]struct { name: []const u8, current: bool, match: bool, want: []const u8, paper_first: bool }{
+            .{ .name = "A-Sheet", .current = true, .match = true, .want = "A-Sheet", .paper_first = true },
+            .{ .name = "Sht-1", .current = true, .match = true, .want = "Sht-1", .paper_first = false },
+            .{ .name = "Sht-1", .current = false, .match = true, .want = "Layout1", .paper_first = true },
+            .{ .name = "Sht-1", .current = true, .match = false, .want = "Layout1", .paper_first = true },
+            .{ .name = "model", .current = true, .match = true, .want = "Layout1", .paper_first = true },
+        }) |cs| {
+            var c = TestCensus.init();
+            defer c.deinit();
+            _ = try c.layer(1, 1);
+            _ = try c.box();
+            try c.s.end();
+            const q = layer_name_offsets[0];
+            const nl = 2 * cs.name.len;
+            const sh = c.ref(try c.s.node(q + 4 + nl + 4, 31), 2);
+            std.mem.writeInt(u32, c.s.buf.items[sh + q ..][0..4], @intCast(nl), .little);
+            for (cs.name, 0..) |ch, i| c.s.buf.items[sh + q + 4 + 2 * i] = ch;
+            c.s.buf.items[sh + q - layer_kind_before_name] = 2;
+            c.s.buf.items[sh + 31] = 1;
+            try c.s.end();
+            try c.s.end();
+            const dxf = try testExportDocument(a, c.s.buf.items, .{ .keep_hidden = !cs.match, .current_layer = cs.current });
+            const want_dict = if (cs.paper_first)
+                try std.fmt.allocPrint(a, "100\nAcDbDictionary\n281\n1\n3\n{s}\n350\n{X}\n3\nModel\n350\n{X}\n", .{ cs.want, main.H_LAYOUT_PAPER, main.H_LAYOUT_MODEL })
+            else
+                try std.fmt.allocPrint(a, "100\nAcDbDictionary\n281\n1\n3\nModel\n350\n{X}\n3\n{s}\n350\n{X}\n", .{ main.H_LAYOUT_MODEL, cs.want, main.H_LAYOUT_PAPER });
+            defer a.free(want_dict);
+            const want_rec = try std.fmt.allocPrint(a, "100\nAcDbLayout\n1\n{s}\n70\n1\n71\n1\n", .{cs.want});
+            defer a.free(want_rec);
+            try std.testing.expectEqual(@as(usize, 1), TestComplete.count(dxf, want_dict));
+            try std.testing.expectEqual(@as(usize, 1), TestComplete.count(dxf, want_rec));
+        }
+    }
+}
+
+test "dxf: a symbol's group of working-plane 2D is written in the default export and left out with --match-vectorworks" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_]bool{ true, false }) |keep_hidden| {
+        var c = TestCensus.init();
+        defer c.deinit();
+        _ = try c.layer(1, 1);
+        _ = try testCompleteInst(&c, 11, test_identity, .{ 0, 0, 0 });
+        try c.s.end();
+        _ = c.ref(try c.s.node(196, 16), 11);
+        _ = try testCompleteLine(&c, 0, 20, 10, 20);
+        _ = try c.container(11, 13);
+        const ln = try testCompleteLine(&c, 0, 0, 10, 0);
+        c.s.buf.items[ln + 53] = 0x80;
+        try c.s.end();
+        try c.s.end();
+        try c.s.end();
+        const dxf = try testExportDocument(a, c.s.buf.items, .{ .keep_hidden = keep_hidden });
+        // The flat line in both exports; the group's line only where the symbol is one block.
+        std.testing.expectEqual(@as(usize, if (keep_hidden) 2 else 1), TestComplete.count(dxf, "\nLINE\n")) catch |err| {
+            std.debug.print("keep_hidden {}\n", .{keep_hidden});
+            return err;
+        };
+    }
+}
+
+test "dxf: with --match-vectorworks, a symbol plan block writes the ATTDEFs of its definition's records" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var c = TestCensus.init();
+    defer c.deinit();
+    const fmt = c.ref(try c.s.node(96 + 136, 47), 9);
+    std.mem.writeInt(u32, c.s.buf.items[fmt + 80 ..][0..4], 1, .little);
+    std.mem.writeInt(u16, c.s.buf.items[fmt + 96 ..][0..2], 1, .little);
+    std.mem.writeInt(u16, c.s.buf.items[fmt + 96 + 8 ..][0..2], 'T', .little);
+    _ = try c.layer(1, 1);
+    _ = try testCompleteInst(&c, 10, test_identity, .{ 100, 0, 0 });
+    _ = try testCompleteInst(&c, 11, test_identity, .{ 200, 0, 0 });
+    try c.s.end();
+    _ = c.ref(try c.s.node(196, 16), 10);
+    const r10 = try c.s.node(96, 48);
+    std.mem.writeInt(u32, c.s.buf.items[r10 + 80 ..][0..4], 9, .little);
+    _ = try testCompleteLine(&c, 0, 0, 10, 0);
+    try c.s.end();
+    _ = c.ref(try c.s.node(196, 16), 11);
+    const r11 = try c.s.node(96, 48);
+    std.mem.writeInt(u32, c.s.buf.items[r11 + 80 ..][0..4], 9, .little);
+    _ = try c.box();
+    _ = try testCompleteLine(&c, 0, 0, 10, 0);
+    try c.s.end();
+    try c.s.end();
+    const dxf = try testExportDocument(a, c.s.buf.items, .{ .keep_hidden = false });
+    try std.testing.expectEqual(@as(usize, 2), TestComplete.count(dxf, "0\nATTDEF\n"));
+    try std.testing.expectEqual(@as(usize, 2), TestComplete.count(dxf, "0\nATTRIB\n"));
+    try std.testing.expect(TestComplete.count(dxf, " (2D)\n") > 0);
+}
+
+test "dxf: with --match-vectorworks, a design layer with a turned view and t != 0 turns onto layer 0 only when a sheet layer is active" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_]bool{ false, true }) |sheet_active| {
+        var c = TestCensus.init();
+        defer c.deinit();
+        const lay = try c.layer(1, 1);
+        if (!sheet_active) c.s.buf.items[lay + 31] = 1;
+        const iso = test_iso ++ [3]f64{ 10, 20, 30 };
+        for (iso, 0..) |v, i| c.s.put(lay + 360 + 8 * i, v);
+        _ = try c.box();
+        _ = try testCompleteLine(&c, 0, 0, 10, 0);
+        _ = try testCompleteInst(&c, 10, test_identity, .{ 100, 0, 0 });
+        try c.s.end();
+        _ = try c.container(16, 10);
+        _ = try c.box();
+        _ = try testCompleteLine(&c, 0, 0, 10, 0);
+        try c.s.end();
+        const sh = try c.layer(2, 2);
+        const q = layer_name_offsets[0];
+        c.s.buf.items[sh + q + 4] = 'S';
+        c.s.put(sh + 248, 1.0);
+        if (sheet_active) c.s.buf.items[sh + 31] = 1;
+        try c.s.end();
+        try c.s.end();
+        const dxf = try testExportDocument(a, c.s.buf.items, .{ .keep_hidden = false });
+        try std.testing.expectEqual(@as(usize, if (sheet_active) 2 else 1), TestComplete.count(dxf, "0\n3DSOLID\n"));
+        try std.testing.expectEqual(@as(usize, if (sheet_active) 0 else 2), TestComplete.count(dxf, "0\nLINE\n"));
+        try std.testing.expectEqual(@as(usize, if (sheet_active) 0 else 4), TestComplete.count(dxf, " (2D)\n"));
+        try std.testing.expectEqual(@as(usize, if (sheet_active) 4 else 0), TestComplete.count(dxf, " (3D)\n"));
+        const solid = std.mem.indexOf(u8, dxf, "0\n3DSOLID\n").?;
+        const end = std.mem.indexOfPos(u8, dxf, solid + 2, "\n100\nAcDbModelerGeometry\n").?;
+        try std.testing.expectEqual(@as(usize, 1), TestComplete.count(dxf[solid..end], if (sheet_active) "\n8\n0\n" else "\n8\nL\n"));
+        const ins = std.mem.indexOf(u8, dxf, "0\nINSERT\n").?;
+        const ins_end = std.mem.indexOfPos(u8, dxf, ins + 2, "\n100\nAcDbBlockReference\n").?;
+        try std.testing.expectEqual(@as(usize, 1), TestComplete.count(dxf[ins..ins_end], if (sheet_active) "\n8\n0\n" else "\n8\nL\n"));
+    }
+}
+
+test "dxf: a hybrid symbol whose 3D is omitted drops its empty '(3D)' block without leaking or double-freeing buffers" {
+    const gpa = std.testing.allocator;
+    var c = TestCensus.init();
+    defer c.deinit();
+    _ = try c.layer(1, 1);
+    _ = try testCompleteInst(&c, 10, test_identity, .{ 0, 0, 0 });
+    try c.s.end();
+    _ = c.ref(try c.s.node(196, 16), 10);
+    _ = try c.s.extrude(.{ 0, 0, 0 });
+    try c.s.end();
+    _ = try testCompleteLine(&c, 0, 0, 10, 0);
+    try c.s.end();
+    try c.s.end();
+    const doc = blk: {
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        break :blk try gpa.dupe(u8, try testDocument(arena.allocator(), c.s.buf.items));
+    };
+    defer gpa.free(doc);
+    var captured: ArrayList(u8) = .empty;
+    defer captured.deinit(gpa);
+    dxf_capture = &captured;
+    defer dxf_capture = null;
+    var rows: ArrayList(u8) = .empty;
+    defer rows.deinit(gpa);
+    report_capture = &rows;
+    defer report_capture = null;
+    var buf: [1 << 14]u8 = undefined;
+    var out = Out{ .io = std.testing.io, .file = Io.File.stderr(), .buf = &buf };
+    try cmdDxf(gpa, std.testing.io, &out, doc, "(memory)", .{});
+    try std.testing.expect(TestComplete.count(captured.items, " (2D)\n") > 0);
+    try std.testing.expectEqual(@as(usize, 0), TestComplete.count(captured.items, " (3D)\n"));
 }
 
 test "complete export: in match mode a layer with a turned view and t not 0 writes its 3D, the 3D block of a hybrid symbol, and no 2D" {
@@ -5569,8 +5847,8 @@ test "complete export: a body in a component group of a plug-in is written and s
     try std.testing.expectApproxEqAbs(@as(f64, 540), bb[2], 1e-9);
 }
 
-test "complete export: --match-vectorworks leaves out a body in a group of a plug-in that holds a plug-in" {
-    for ([_]bool{ false, true }) |nested| {
+test "complete export: a body in a group of a plug-in that holds a plug-in is left out, with or without --match-vectorworks" {
+    for ([_]TestComplete.Hidden{ .archive, .omit_classes, .match }) |mode| for ([_]bool{ false, true }) |nested| {
         var c = TestCensus.init();
         defer c.deinit();
         _ = try c.layer(1, 1);
@@ -5590,10 +5868,10 @@ test "complete export: --match-vectorworks leaves out a body in a group of a plu
         }
         try c.s.end();
         try c.finish(16, &.{});
-        const t = try TestComplete.runWith(&c, &.{}, mesh_document_entries, .match, false);
+        const t = try TestComplete.runWith(&c, &.{}, mesh_document_entries, mode, false);
         defer t.deinit();
         try std.testing.expectEqual(nested, t.row(body).?.status == .alternate);
-    }
+    };
 }
 
 test "complete export: a text in a data group of a plug-in is left out, and a text in a plain group is walked" {
@@ -5731,6 +6009,36 @@ test "complete export: --match-vectorworks leaves out the 2D in a gtap or gorp g
             const all = TestComplete.count(t.ent.written(), "0\nLINE\n") + TestComplete.count(t.blks.written(), "0\nLINE\n");
             try std.testing.expectEqual(@as(usize, if (match) 1 else 2), all);
         }
+    }
+}
+
+test "complete export: --match-vectorworks leaves out the 2D in a component group of a plug-in" {
+    for ([_]bool{ false, true }) |match| {
+        var c = TestCensus.init();
+        defer c.deinit();
+        _ = try c.layer(1, 1);
+        const pi = try c.s.node(336, parametric_node);
+        for (test_identity, 0..) |x, i| c.s.put(pi + 240 + 8 * i, x);
+        const T = struct {
+            pub fn line(st: *TestStream, x: f64) !void {
+                const off = try st.node(140, 2);
+                std.mem.writeInt(i32, st.buf.items[off + 0x50 ..][0..4], 2, .little);
+                for ([_]f64{ 0, x, 5, x }, 0..) |v, i| st.put(off + 104 + 8 * i, v);
+            }
+        };
+        try T.line(&c.s, 1);
+        const g = try c.container(11, 0);
+        c.s.buf.items[g + 0x2f] = 0x12;
+        const tag = try c.s.node(84, 76);
+        @memcpy(c.s.buf.items[tag + 80 ..][0..4], "gles");
+        try T.line(&c.s, 2);
+        try c.s.end();
+        try c.s.end();
+        try c.finish(16, &.{});
+        const t = try TestComplete.runWith(&c, &.{}, mesh_document_entries, if (match) .match else .archive, false);
+        defer t.deinit();
+        const all = TestComplete.count(t.ent.written(), "0\nLINE\n") + TestComplete.count(t.blks.written(), "0\nLINE\n");
+        try std.testing.expectEqual(@as(usize, if (match) 1 else 2), all);
     }
 }
 
@@ -6541,7 +6849,7 @@ test "complete export: in match mode a group in a plug-in and a group inside it 
         blocks[k] = TestComplete.count(all, "0\nBLOCK\n");
         if (h == .match) {
             try std.testing.expectEqual(blocks[0] + 2, blocks[1]);
-            const named = try nameGroups(std.testing.allocator, &c.tree, t.cx.blocks.items, all);
+            const named = try nameGroups(std.testing.allocator, &c.tree, "", t.cx.blocks.items, all);
             defer std.testing.allocator.free(named);
             try std.testing.expect(std.mem.indexOfScalar(u8, named, 0xff) == null);
             try std.testing.expect(std.mem.indexOf(u8, named, "\n2\nGroup\n") != null);
@@ -6572,7 +6880,7 @@ test "complete export: in match mode a group in a plug-in that holds a symbol wi
     try std.testing.expect(!t.cx.groupContent(c.tree.by_off.get(grp).?, false));
     const all = try std.mem.concat(std.testing.allocator, u8, &.{ t.ent.written(), t.blks.written() });
     defer std.testing.allocator.free(all);
-    const named = try nameGroups(std.testing.allocator, &c.tree, t.cx.blocks.items, all);
+    const named = try nameGroups(std.testing.allocator, &c.tree, "", t.cx.blocks.items, all);
     defer std.testing.allocator.free(named);
     try std.testing.expect(std.mem.indexOfScalar(u8, named, 0xff) == null);
     try std.testing.expect(std.mem.indexOf(u8, named, "\n2\nGroup\n") != null);
@@ -7902,6 +8210,101 @@ test "complete export: splineCsg writes a spline solid without meshing its B-sur
     try std.testing.expectEqual([4]f64{ -10, -10, 10, 10 }, bb);
 }
 
+test "complete export: splineCsg with no cached wire grows the extents by the surface of its spline faces, not by their control nets" {
+    // The body of the test above, with no cached wire: its +x side bulges to x = 11, and the
+    // control net of that side reaches x = 14.
+    var box = testSabBox(10);
+    var fs = box.f[0..6].*;
+    fs[0].s = .{ .plane = .{ .p = .{ 0, 0, 10 }, .n = .{ 0, 0, 1 }, .x = .{ 1, 0, 0 } } };
+    var net: [9][3]f64 = undefined;
+    for (&net, 0..) |*q, k| q.* = .{ if (k == 4) 14 else 10, @as(f64, @floatFromInt(k / 3)) * 10 - 10, @as(f64, @floatFromInt(k % 3)) * 10 - 10 };
+    fs[3].s = .{ .bnet = .{ .n = .{ 3, 3 }, .pts = &net, .knots = .{ &.{ 0, 1 }, &.{ 0, 1 } }, .mult = .{ &.{ 3, 3 }, &.{ 3, 3 } } } };
+    const side = fs[5].s.plane;
+    fs[5].s = .{ .bplane = .{ .p = side.p, .n = side.n, .x = side.x, .half = 10 } };
+    box.f = &fs;
+    var c = TestCensus.init();
+    defer c.deinit();
+    _ = try c.layer(1, 1);
+    // Section 0 holds one point of the box and section 13 no record, so the result reads but its
+    // wire does not.
+    const owner = try testCurvedStream(&c.s, box, &.{}, &.{}, &.{.{ 10, 10, 10 }});
+    try c.s.end();
+    try c.finish(16, &.{});
+    const t = try TestComplete.runWith(&c, &.{}, mesh_document_entries, .archive, true);
+    defer t.deinit();
+    try std.testing.expectEqualStrings("spline_solid", t.row(owner).?.representation.?);
+    var why: main.WireDecline = .no_result;
+    try std.testing.expect(try main.readCsgWire(std.testing.allocator, c.s.buf.items, &c.tree, owner, c.k, &why) == null);
+    var bb = t.cx.bbox;
+    try headerExtents(std.testing.allocator, t.cx.blocks.items, t.ext.prims.items, t.cx.placements.items, t.cx.place_off.items, &bb, t.cx.ins_bbox, null);
+    // The surface's farthest point, (u, v) = (1/2, 1/2), is a sample.
+    for (bb, [4]f64{ -10, -10, 11, 10 }) |got, want| try std.testing.expectApproxEqAbs(want, got, 1e-9);
+}
+
+test "complete export: with --vw-acis=0 a body whose B-surface faces are all refused is written as its XT faces, not as a 3DSOLID" {
+    // The body of the test above. Section 13 holds every edge twice, so the B-surface mesher
+    // refuses both of its B-surface faces, and readXtSab reads every face.
+    var box = testSabBox(10);
+    var fs = box.f[0..6].*;
+    fs[0].s = .{ .plane = .{ .p = .{ 0, 0, 10 }, .n = .{ 0, 0, 1 }, .x = .{ 1, 0, 0 } } };
+    var net: [9][3]f64 = undefined;
+    for (&net, 0..) |*q, k| q.* = .{ if (k == 4) 14 else 10, @as(f64, @floatFromInt(k / 3)) * 10 - 10, @as(f64, @floatFromInt(k % 3)) * 10 - 10 };
+    fs[3].s = .{ .bnet = .{ .n = .{ 3, 3 }, .pts = &net, .knots = .{ &.{ 0, 1 }, &.{ 0, 1 } }, .mult = .{ &.{ 3, 3 }, &.{ 3, 3 } } } };
+    const side = fs[5].s.plane;
+    fs[5].s = .{ .bplane = .{ .p = side.p, .n = side.n, .x = side.x, .half = 10 } };
+    box.f = &fs;
+    var c = TestCensus.init();
+    defer c.deinit();
+    c.acis = false;
+    _ = try c.layer(1, 1);
+    var order: [24]usize = undefined;
+    for (&order, 0..) |*q, k| q.* = k / 2;
+    const flip: [24]bool = @splat(false);
+    const owner = try testCurvedStream(&c.s, box, &order, &flip, &.{});
+    try c.s.end();
+    try c.finish(16, &.{});
+    const t = try TestComplete.runWith(&c, &.{}, mesh_document_entries, .archive, false);
+    defer t.deinit();
+    const r = t.row(owner).?;
+    try std.testing.expectEqual(export_report.Status.fallback, r.status);
+    try std.testing.expectEqualStrings("xt_faces", r.representation.?);
+    try std.testing.expect(t.diags(.b_surface_refused) != 0);
+    const n = TestComplete.count(t.ent.written(), "\n3DFACE\n");
+    try std.testing.expect(n > 10);
+    try std.testing.expectEqualStrings(try std.fmt.allocPrint(t.cx.arena.allocator(), "curved_face; xt faces as {d} 3DFACE", .{n}), r.detail.?);
+    try std.testing.expectEqual(@as(usize, 0), TestComplete.count(t.ent.written(), "\n3DSOLID\n"));
+    // The faces reach the bulge of the +x side, within the 0.1 mm face tolerance.
+    var bb = t.cx.bbox;
+    try headerExtents(std.testing.allocator, t.cx.blocks.items, t.ext.prims.items, t.cx.placements.items, t.cx.place_off.items, &bb, t.cx.ins_bbox, null);
+    for (bb, [4]f64{ -10, -10, 11, 10 }) |got, want| try std.testing.expectApproxEqAbs(want, got, main.acis_off_face_tol);
+}
+
+test "complete export: with --vw-acis=0 a body whose B-surface faces are all refused and whose XT faces decline keeps its edges and names the XT reason" {
+    // Section 13 holds both rings twice, so the B-surface mesher refuses both caps. The XT
+    // mesher declines the band, a whole ring of the cylinder, and the spline writer declines
+    // the body, so nothing is written and the row is the one before the XT attempt plus its
+    // reason.
+    var tc = try testBSurfCylinder(10, 20, 16);
+    defer tc.deinit();
+    var c = TestCensus.init();
+    defer c.deinit();
+    c.acis = false;
+    _ = try c.layer(1, 1);
+    const flip: [4]bool = @splat(false);
+    const owner = try testCurvedStream(&c.s, tc.body, &.{ 0, 0, 1, 1 }, &flip, &.{});
+    try c.s.end();
+    try c.finish(16, &.{});
+    const t = try TestComplete.runWith(&c, &.{}, mesh_document_entries, .archive, false);
+    defer t.deinit();
+    const r = t.row(owner).?;
+    try std.testing.expectEqual(export_report.Status.omitted, r.status);
+    try std.testing.expect(r.representation == null);
+    try std.testing.expectEqual(@as(usize, 2), t.diags(.b_surface_refused));
+    try std.testing.expect(std.mem.indexOf(u8, r.detail.?, "; xt faces declined: ring_surface") != null);
+    try std.testing.expectEqual(@as(usize, 0), TestComplete.count(t.ent.written(), "\n3DFACE\n"));
+    try std.testing.expectEqual(@as(usize, 0), TestComplete.count(t.ent.written(), "\n3DSOLID\n"));
+}
+
 /// `testCylinder` with both caps on bilinear B_SURFACE squares of side 4 r. The band stays a
 /// cylinder, so `readCsg` declines the body as `curved_face`.
 fn testBSurfCylinder(r: f64, h: f64, n: usize) !TestCurved {
@@ -8556,6 +8959,34 @@ test "complete export: with --vw-acis=0 a td113 surface meshes within 0.1 mm, an
     try std.testing.expect(dev[1] <= main.acis_off_face_tol);
 }
 
+test "complete export: a td113 whose mesh needs more grid points than its budget is written at the last grid, with a mesh_budget row" {
+    // The parabolic net rises 3e6 mm over 100, so a 0.01 mm mesh needs more than 16384 points.
+    var net = test_curved_h;
+    for (&net) |*q| q[2] *= 1e5;
+    var c = TestCensus.init();
+    defer c.deinit();
+    _ = try c.layer(1, 1);
+    const s = try testNurbsSurface(&c, 0, .{ 2, 3 }, .{ 1, 2 }, &net, &test_unit2, &test_quad_k);
+    try c.finish(64, &.{});
+    const t = try TestComplete.run(&c);
+    defer t.deinit();
+    const r = t.row(s).?;
+    try std.testing.expectEqual(export_report.Status.fallback, r.status);
+    try std.testing.expectEqualStrings("surface_mesh", r.representation.?);
+    const dev = r.deviation.?;
+    try std.testing.expect(dev > t.cx.face_tol);
+    try std.testing.expect(TestComplete.count(t.ent.written(), "\nPOLYLINE\n") > 0);
+    const at = std.mem.indexOf(u8, r.detail.?, "points=").? + "points=".len;
+    var e = at;
+    while (e < r.detail.?.len and std.ascii.isDigit(r.detail.?[e])) e += 1;
+    const points = try std.fmt.parseInt(usize, r.detail.?[at..e], 10);
+    try std.testing.expect(points <= 16384);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const want = try @import("complete_export.zig").budgetSagDetail(arena.allocator(), t.cx.face_tol, 16384, .face, dev, points);
+    try std.testing.expectEqualStrings(want, (try testCompleteDiag(t, .mesh_budget, s)).detail.?);
+}
+
 test "complete export: td113 behind a degenerate transform or a 2D component group is unreached" {
     var c = TestCensus.init();
     defer c.deinit();
@@ -8964,6 +9395,64 @@ test "readXtSab: a whole cylinder whose rims are two half circles each is one cl
     try std.testing.expectEqual([2]bool{ true, false }, sf.closed);
     const full = (sf.knots[0][sf.knots[0].len - 1] - sf.knots[0][0]) * (sf.knots[1][sf.knots[1].len - 1] - sf.knots[1][0]);
     try std.testing.expectApproxEqRel(full, try testRingLoop(b, 2), 1e-9);
+}
+
+test "readXtSab: a cylinder between one CIRCLE ring and one rim of two half circles starts its ring at a vertex of the rim" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = testRot(0, 0.7);
+    const o = [3]f64{ 3, -2, 5 };
+    const r = 10.0;
+    const h = 20.0;
+    const n = 8;
+    // The rim's vertices lie off the cylinder's x axis, at 0.6 and 0.6 + pi.
+    const a0 = 0.6;
+    // The ring on top and listed second, then on the bottom and listed first.
+    for ([2]bool{ true, false }) |ring_top| {
+        const zr: f64 = if (ring_top) h else 0;
+        const zv: f64 = if (ring_top) 0 else h;
+        const z = testPlace(m, .{ 0, 0, 0 }, .{ 0, 0, 1 });
+        const x = testPlace(m, .{ 0, 0, 0 }, .{ 1, 0, 0 });
+        const cr = testPlace(m, o, .{ 0, 0, zr });
+        const cv = testPlace(m, o, .{ 0, 0, zv });
+        const v = try a.dupe([3]f64, &.{ testPlace(m, o, .{ r * @cos(a0), r * @sin(a0), zv }), testPlace(m, o, .{ -r * @cos(a0), -r * @sin(a0), zv }) });
+        var arcs: [2][][3]f64 = undefined;
+        for (&arcs, 0..) |*q, i| {
+            const k: f64 = @floatFromInt(i);
+            q.* = try testArc(a, m, o, r, zv, a0 + k * std.math.pi, a0 + (k + 1) * std.math.pi, n);
+            q.*[0] = v[i];
+            q.*[n] = v[1 - i];
+        }
+        const e = try a.dupe(TestBody.BodyEdge, &.{
+            .{ .curve = .{ .circle = .{ .c = cv, .n = z, .x = x, .r = r } }, .a = 0, .b = 1, .pts = arcs[0] },
+            .{ .curve = .{ .circle = .{ .c = cv, .n = z, .x = x, .r = r } }, .a = 1, .b = 0, .pts = arcs[1] },
+            .{ .curve = .{ .circle = .{ .c = cr, .n = z, .x = x, .r = r } }, .pts = try testArc(a, m, o, r, zr, 0, 2 * std.math.pi, n) },
+        });
+        const U = TestBody.Use;
+        const L = []const U;
+        // Each face lies to the left of its loops about its outward normal.
+        const rim_plane: TestBody.Face = .{ .s = .{ .plane = .{ .p = cv, .n = z, .x = x } }, .sense = if (ring_top) '-' else '+', .loops = try a.dupe(L, &.{try a.dupe(U, if (ring_top) &.{ .{ .e = 1, .fwd = false }, .{ .e = 0, .fwd = false } } else &.{ .{ .e = 0, .fwd = true }, .{ .e = 1, .fwd = true } })}) };
+        const ring_plane: TestBody.Face = .{ .s = .{ .plane = .{ .p = cr, .n = z, .x = x } }, .sense = if (ring_top) '+' else '-', .loops = try a.dupe(L, &.{try a.dupe(U, &.{.{ .e = 2, .fwd = ring_top }})}) };
+        const rim_loop = try a.dupe(U, if (ring_top) &.{ .{ .e = 0, .fwd = true }, .{ .e = 1, .fwd = true } } else &.{ .{ .e = 1, .fwd = false }, .{ .e = 0, .fwd = false } });
+        const ring_loop = try a.dupe(U, &.{.{ .e = 2, .fwd = !ring_top }});
+        const f = try a.dupe(TestBody.Face, &.{ rim_plane, ring_plane, .{ .s = .{ .cylinder = .{ .p = o, .axis = z, .r = r, .x = x } }, .loops = try a.dupe(L, if (ring_top) &.{ rim_loop, ring_loop } else &.{ ring_loop, rim_loop }) } });
+        const got = try testXtSab(a, .{ .v = v, .e = e, .f = f });
+        if (got == .declined) std.debug.print("declined {s}\n", .{got.declined});
+        const b = got.body;
+        try std.testing.expectEqual(@as(usize, 3), b.faces.len);
+        // Two half circles, the ring and the seam.
+        try std.testing.expectEqual(@as(usize, 4), b.edges.len);
+        const sf = b.faces[2].surface.spline.sf;
+        try std.testing.expectEqual([2]bool{ true, false }, sf.closed);
+        const full = (sf.knots[0][sf.knots[0].len - 1] - sf.knots[0][0]) * (sf.knots[1][sf.knots[1].len - 1] - sf.knots[1][0]);
+        try std.testing.expectApproxEqRel(full, try testRingLoop(b, 2), 1e-9);
+        // The ring's vertex lies on the cylinder's line through a vertex of the rim.
+        const ring_v = b.points[b.edges[2].v[0]];
+        const d0 = dist3(ring_v, testPlace(m, o, .{ r * @cos(a0), r * @sin(a0), zr }));
+        const d1 = dist3(ring_v, testPlace(m, o, .{ -r * @cos(a0), -r * @sin(a0), zr }));
+        try std.testing.expect(@min(d0, d1) < 1e-9);
+    }
 }
 
 /// `testCylinder` with the band on `surf`, its rings at heights `z0` < `z1` of radii `r0` and
@@ -9586,6 +10075,123 @@ test "readXtSab: a SPUN_SURF of a circle touching its axis, with no loop, is the
         const rho = len3(sub3(d, scale3(ax, h)));
         try std.testing.expectApproxEqAbs(b, @sqrt((rho - b) * (rho - b) + h * h), 1e-9);
     };
+}
+
+test "complete export: a whole horn torus with no edge section is a spline 3DSOLID with solids on and 3DFACE only with --vw-acis=0" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // rosetta solid.sweep.circle: one wire point (section 0), no section 13 and the XT body
+    // (section 19), so the solid declines as bad_sections. Its one face is the horn torus of the test above.
+    const m = testRot(0, 0.7);
+    const o = [3]f64{ 3, -2, 5 };
+    const b = 4.25;
+    const ax = testPlace(m, .{ 0, 0, 0 }, .{ 0, -1, 0 });
+    const f = try a.dupe(TestBody.Face, &.{
+        .{ .s = .{ .spun = .{ .base = testPlace(m, o, .{ 0, 0, 0 }), .axis = ax, .c = testPlace(m, o, .{ 0, 0, b }), .n = testPlace(m, .{ 0, 0, 0 }, .{ -1, 0, 0 }), .x = testPlace(m, .{ 0, 0, 0 }, .{ 0, 1, 0 }), .r = b, .minor = b } }, .loops = &.{} },
+    });
+    var xt = std.ArrayList(u8).empty;
+    defer xt.deinit(std.testing.allocator);
+    try testCurvedXt(&xt, .{ .v = &.{}, .e = &.{}, .f = f });
+    // Solids on, then solids on without spline solids, then --vw-acis=0 (which turns spline
+    // solids off).
+    for ([_][2]bool{ .{ true, true }, .{ true, false }, .{ false, false } }) |mode| {
+        var c = TestCensus.init();
+        defer c.deinit();
+        c.acis = mode[0];
+        _ = try c.layer(1, 1);
+        const owner = try c.s.node(300, csg_tree_node);
+        _ = try testCsgNode(&c.s.buf, &.{ .{ 0, std.mem.asBytes(&o) }, .{ 19, xt.items } });
+        try c.s.end();
+        try c.finish(16, &.{});
+        const t = try TestComplete.runWith(&c, &.{}, mesh_document_entries, .archive, mode[1]);
+        defer t.deinit();
+        const solids = TestComplete.count(t.ent.written(), "\n3DSOLID\n");
+        const faces = TestComplete.count(t.ent.written(), "\n3DFACE\n");
+        if (mode[1]) {
+            try std.testing.expectEqual(@as(usize, 1), solids);
+            try std.testing.expectEqualStrings("spline_solid", t.row(owner).?.representation.?);
+        } else try std.testing.expectEqual(@as(usize, 0), solids);
+        // Only the export without solids writes the faces.
+        if (mode[0]) try std.testing.expectEqual(@as(usize, 0), faces) else {
+            try std.testing.expect(faces > 100);
+            try std.testing.expectEqualStrings("xt_faces", t.row(owner).?.representation.?);
+        }
+    }
+}
+
+test "complete export: with --vw-acis=0 a body with no edge section and no horn torus face writes no 3DFACE" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A whole sphere, which readXtSab reads with a seam from pole to pole and sab_mesh meshes, in
+    // the sections of the horn torus test above: it declines as bad_sections, and only a horn
+    // torus takes the XT faces.
+    const m = testRot(0, 0.7);
+    const o = [3]f64{ 3, -2, 5 };
+    const f = try a.dupe(TestBody.Face, &.{
+        .{ .s = .{ .sphere = .{ .p = o, .axis = testPlace(m, .{ 0, 0, 0 }, .{ 0, 0, 1 }), .r = 5, .x = testPlace(m, .{ 0, 0, 0 }, .{ 1, 0, 0 }) } }, .loops = &.{} },
+    });
+    var xt = std.ArrayList(u8).empty;
+    defer xt.deinit(std.testing.allocator);
+    try testCurvedXt(&xt, .{ .v = &.{}, .e = &.{}, .f = f });
+    var c = TestCensus.init();
+    defer c.deinit();
+    c.acis = false;
+    _ = try c.layer(1, 1);
+    const owner = try c.s.node(300, csg_tree_node);
+    _ = try testCsgNode(&c.s.buf, &.{ .{ 0, std.mem.asBytes(&o) }, .{ 19, xt.items } });
+    try c.s.end();
+    try c.finish(16, &.{});
+    const t = try TestComplete.runWith(&c, &.{}, mesh_document_entries, .archive, false);
+    defer t.deinit();
+    try std.testing.expectEqual(@as(usize, 0), TestComplete.count(t.ent.written(), "\n3DFACE\n"));
+    try std.testing.expect(t.row(owner).?.representation == null or !std.mem.eql(u8, t.row(owner).?.representation.?, "xt_faces"));
+}
+
+test "readXtSab: a TORUS with no loop and its major radius above its minor is the whole ring torus, cut along two seams that meet at one vertex" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // rosetta plugin.combined.09's Torus Object, and the races of two bearings: one face, no loop.
+    // Vectorworks writes it as one face with one loop of two edges at one vertex.
+    const m = testRot(0, 0.7);
+    const o = [3]f64{ 3, -2, 5 };
+    const r = 6.0;
+    const b = 1.5;
+    const ax = testPlace(m, .{ 0, 0, 0 }, .{ 0, 0, 1 });
+    for ([2]bool{ false, true }) |rev| {
+        const f = try a.dupe(TestBody.Face, &.{
+            .{ .s = .{ .torus = .{ .p = o, .axis = ax, .r = r, .b = b, .x = testPlace(m, .{ 0, 0, 0 }, .{ 1, 0, 0 }) } }, .loops = &.{}, .sense = if (rev) '-' else '+' },
+        });
+        const got = try testXtSab(a, .{ .v = &.{}, .e = &.{}, .f = f });
+        if (got == .declined) std.debug.print("declined {s}\n", .{got.declined});
+        const bd = got.body;
+        try std.testing.expectEqual(@as(usize, 1), bd.faces.len);
+        try std.testing.expectEqual(@as(usize, 2), bd.edges.len);
+        try std.testing.expectEqual(@as(usize, 1), bd.points.len);
+        try std.testing.expectEqual(@as(usize, 4), bd.coedges.len);
+        const sf = bd.faces[0].surface.spline.sf;
+        try std.testing.expectEqual([2]bool{ true, true }, sf.closed);
+        // The pcurves run once around the whole (u, v) rectangle, clockwise on a reversed face.
+        const full = (sf.knots[0][sf.knots[0].len - 1] - sf.knots[0][0]) * (sf.knots[1][sf.knots[1].len - 1] - sf.knots[1][0]);
+        try std.testing.expectApproxEqRel(if (rev) -full else full, try testRingLoop(bd, 0), 1e-9);
+        for (0..17) |i| for (0..17) |j| {
+            const u = sf.knots[0][0] + (sf.knots[0][sf.knots[0].len - 1] - sf.knots[0][0]) * @as(f64, @floatFromInt(i)) / 16;
+            const w = sf.knots[1][0] + (sf.knots[1][sf.knots[1].len - 1] - sf.knots[1][0]) * @as(f64, @floatFromInt(j)) / 16;
+            // A point of the torus lies b from the circle of radius r about the axis.
+            const d = sub3(testSabSurfaceAt(sf, u, w), o);
+            const h = dot3(d, ax);
+            const rho = len3(sub3(d, scale3(ax, h)));
+            try std.testing.expectApproxEqAbs(b, @sqrt((rho - r) * (rho - r) + h * h), 1e-9);
+        };
+        // Both seams start and end at the vertex, on the torus.
+        for (bd.edges) |e| try std.testing.expectEqual([2]usize{ 0, 0 }, e.v);
+        var sab: std.ArrayList(u8) = .empty;
+        defer sab.deinit(std.testing.allocator);
+        try writeSabBody(std.testing.allocator, &sab, bd, .{ 0, 0, 0 });
+        try std.testing.expectEqual(@as(usize, 4), std.mem.count(u8, sab.items, "exp_par_cur"));
+    }
 }
 
 test "readXtSab: a SPUN_SURF of an ellipse of unequal radii declines other_face" {

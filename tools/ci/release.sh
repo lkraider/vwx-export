@@ -18,6 +18,10 @@ out=${2:?usage: sh tools/ci/release.sh VERSION OUT}
 case $version in
     *[!A-Za-z0-9.+-]*) echo "release: VERSION holds a character a file name should not: $version" >&2; exit 2 ;;
 esac
+# The tag names the version the binaries report (`--version` prints build.zig.zon's .version).
+zon=$(sed -n 's/^ *\.version = "\(.*\)",$/\1/p' "$ROOT/build.zig.zon")
+[ "$version" = "$zon" ] ||
+    { echo "release: VERSION $version is not build.zig.zon's .version ${zon:-(none)}" >&2; exit 2; }
 for f in LICENSE LICENSE-docs NOTICE README.md; do
     [ -f "$ROOT/$f" ] || { echo "release: no $f to ship" >&2; exit 1; }
 done

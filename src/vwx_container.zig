@@ -1034,6 +1034,8 @@ pub const NodeLayout = struct {
     refs: usize = 0,
     /// The `vw2008_empty` nodes that `widenNodes` left out.
     dropped: usize = 0,
+    /// The `skipNode` nodes that `normaliseLayout` left out of an 80-byte stream.
+    skipped: usize = 0,
     /// The `vw2008_unread` and `vw2008_unread_list` nodes that `widenNodes` wrote.
     unread: usize = 0,
     unread_lists: usize = 0,
@@ -1045,6 +1047,15 @@ pub const NodeLayout = struct {
 /// reference or owner of the document names. Its purpose is not read. `widenNodes` leaves it out of
 /// the stream and counts it; any other node type above 127 stops the walk.
 const vw2008_empty = 0x80;
+
+/// A header-only node of type 128 in the 80-byte layout: 80 bytes and no node marker at +8. Bodies
+/// that Vectorworks 2022 to 2025 save hold such nodes between objects; apart from the size, the type and
+/// 0x40 at +31, only +56..+71 are set. No reference or owner points at one. `normaliseLayout` leaves
+/// it out of the stream and counts it; any other node type above 127 stops the walk.
+pub fn skipNode(stream: []const u8, off: usize, size: usize) bool {
+    return size == min_node_size and off + min_node_size <= stream.len and stream[off + 25] == vw2008_empty and
+        !std.mem.eql(u8, stream[off + 8 .. off + 12], &NODE_MAGIC);
+}
 
 /// The exporter's own node types, not Vectorworks' (no measured document of any layout holds
 /// either). `widenNodes` gives one to every `vw2008_header` record whose payload is not mapped
@@ -1219,7 +1230,12 @@ fn detectLayout(stream: []const u8) NodeLayout {
     const floor = node_header_lens[node_header_lens.len - 1];
     while (off + floor <= stream.len) {
         const size = @as(usize, std.mem.readInt(u32, stream[off..][0..4], .little));
-        if (size < floor or off + size > stream.len or stream[off + 25] > 127) break;
+        if (size < floor or off + size > stream.len) break;
+        if (skipNode(stream, off, size)) {
+            off += size;
+            continue;
+        }
+        if (stream[off + 25] > 127) break;
         if (stream[off + 25] == 76) {
             n76 += 1;
             for (node_header_lens, 0..) |h, i| {
@@ -1487,10 +1503,11 @@ fn widen2008(gpa: Allocator, stream: []const u8, lay: *NodeLayout, dst: *ArrayLi
 }
 
 /// The record of a `vw2008_header` layer, `body` after its header, appended to `dst` as the
-/// VW20/VW21 layer record that `findPascalLayerName` reads: the Pascal name at +204, the layer
-/// scale from body +204 at +268 (`pascal_layer_scale_at`) with `pascal_layer_scale_mark` at +4,
-/// the design kind 1 at `pascal_layer_kind_at`, and zero elsewhere, so the layer is visible at
-/// elevation 0. The name is the Pascal string at body +108; its kind and visibility are not read.
+/// VW20/VW21 layer record that `findPascalLayerName` reads: the Pascal name at +204
+/// (`body + 108`), the hidden i16 from `body + 172` at +268 (`pascal_layer_hidden_at`) and the
+/// layer scale from `body + 204` at +300 (`pascal_layer_scale_at`) with `pascal_layer_scale_mark`
+/// at +4, the layer kind at `pascal_layer_kind_at` (+614, `body + 518`: 1 design, 2 sheet), and
+/// zero elsewhere, so the elevation is 0.
 fn appendLayer2008(gpa: Allocator, dst: *ArrayList(u8), body: []const u8) !void {
     const at = dst.items.len - 80;
     try dst.appendNTimes(gpa, 0, pascal_layer_record - 80);
@@ -1500,11 +1517,15 @@ fn appendLayer2008(gpa: Allocator, dst: *ArrayList(u8), body: []const u8) !void 
         r[pascal_layer_name_at] = @intCast(nl);
         @memcpy(r[pascal_layer_name_at + 1 ..][0..nl], body[109..][0..nl]);
     }
+    if (body.len >= 174) {
+        const hid = std.mem.readInt(i16, body[172..174], .little);
+        if (hid == 0 or hid == -1) @memcpy(r[pascal_layer_hidden_at..][0..2], body[172..174]);
+    }
     if (body.len >= 212) {
         r[4] = pascal_layer_scale_mark;
         @memcpy(r[pascal_layer_scale_at..][0..8], body[204..212]);
     }
-    r[pascal_layer_kind_at] = 1;
+    r[pascal_layer_kind_at] = if (body.len > 518 and (body[518] == 1 or body[518] == 2)) body[518] else 1;
 }
 
 /// The name table (type 55) of a `vw2008_header` document, `body` after its header, appended to
@@ -1819,12 +1840,50 @@ fn appendRecord2008(gpa: Allocator, dst: *ArrayList(u8), body: []const u8, fmt_b
 /// replaces the contents of `dec`. `stream` may be `dec.bytes()`.
 pub fn normaliseLayout(gpa: Allocator, stream: []const u8, lay: *NodeLayout, dec: *Decoded) ![]const u8 {
     lay.* = detectLayout(stream);
-    if (lay.header == 80) return stream;
+    if (lay.header == 80) return dropSkipNodes(gpa, stream, lay, dec);
     var wide: ArrayList(u8) = .empty;
     errdefer wide.deinit(gpa);
     try widenNodes(gpa, stream, lay, &wide);
     dec.deinit(gpa);
     dec.list = wide;
+    return dec.list.items;
+}
+
+/// `stream` in the 80-byte layout without its `skipNode` nodes, counted in `lay.skipped`: `stream` itself
+/// when it holds none, else a copy that replaces the contents of `dec`. The copy keeps the chain from
+/// where it breaks unchanged, so every walk stops at the same node as before.
+fn dropSkipNodes(gpa: Allocator, stream: []const u8, lay: *NodeLayout, dec: *Decoded) ![]const u8 {
+    var off: usize = 0;
+    var first: ?usize = null;
+    while (off + min_node_size <= stream.len) {
+        const size = @as(usize, std.mem.readInt(u32, stream[off..][0..4], .little));
+        if (size < min_node_size or off + size > stream.len) break;
+        if (skipNode(stream, off, size)) {
+            first = off;
+            break;
+        }
+        if (stream[off + 25] > 127) break;
+        off += size;
+    }
+    const start = first orelse return stream;
+    var kept: ArrayList(u8) = .empty;
+    errdefer kept.deinit(gpa);
+    try kept.appendSlice(gpa, stream[0..start]);
+    off = start;
+    while (off + min_node_size <= stream.len) {
+        const size = @as(usize, std.mem.readInt(u32, stream[off..][0..4], .little));
+        if (size < min_node_size or off + size > stream.len) break;
+        if (skipNode(stream, off, size)) {
+            lay.skipped += 1;
+        } else {
+            if (stream[off + 25] > 127) break;
+            try kept.appendSlice(gpa, stream[off .. off + size]);
+        }
+        off += size;
+    }
+    try kept.appendSlice(gpa, stream[off..]);
+    dec.deinit(gpa);
+    dec.list = kept;
     return dec.list.items;
 }
 
@@ -1859,6 +1918,31 @@ const layer_active_at = 31;
 /// No other byte pair separates the two groups.
 pub const layer_hidden_at = 216;
 
+/// Whether the td31 layer node at `off` is saved hidden (`i16 == -1`). A widened Pascal layer
+/// record (VW20/VW21 or a widened `vw2008_header` record, where `findPascalLayerName` decodes the
+/// name at `+204` and no UTF-16LE name decodes at `layer_name_offsets`) stores that `i16` at
+/// `pascal_layer_hidden_at` (+268), right after the 64-byte Pascal name slot (+204..+268); every
+/// other layer record holds it at `layer_hidden_at` (+216).
+pub fn layerHidden(stream: []const u8, off: usize) bool {
+    if (off + 4 > stream.len) return false;
+    const size = @min(@as(usize, std.mem.readInt(u32, stream[off..][0..4], .little)), stream.len - off);
+    const at: usize = if (findLayerName(stream, off, size)) |ln| if (ln.utf16) layer_hidden_at else pascal_layer_hidden_at else layer_hidden_at;
+    return off + at + 2 <= stream.len and std.mem.readInt(i16, stream[off + at ..][0..2], .little) == -1;
+}
+
+/// The `i16` at `pascal_layer_hidden_at` (+268) of the td31 layer record at `off` when it is a
+/// Pascal layer record and holds a value other than `0` (visible) and `-1` (hidden); null
+/// otherwise. `layerHidden` treats such a layer as visible, and `Complete.unknownLayers` writes a
+/// `layer_visibility_unknown` diagnostic row for it.
+pub fn pascalLayerUnknownVisibility(stream: []const u8, off: usize) ?i16 {
+    if (off + pascal_layer_hidden_at + 2 > stream.len) return null;
+    const size = @min(@as(usize, std.mem.readInt(u32, stream[off..][0..4], .little)), stream.len - off);
+    const ln = findLayerName(stream, off, size) orelse return null;
+    if (ln.utf16) return null;
+    const v = std.mem.readInt(i16, stream[off + pascal_layer_hidden_at ..][0..2], .little);
+    return if (v == 0 or v == -1) null else v;
+}
+
 /// The distance from the name back to the layer elevation that `layerZAt` takes for a name
 /// position it does not list. It is right when the name is at +674.
 pub const layer_z_before_name = 148;
@@ -1883,15 +1967,43 @@ pub fn layerZAt(name_at: usize) usize {
     };
 }
 
-/// The layer scale `f64` of a td31 layer node. One document's design layers read 100.0 and its
-/// sheet layers read 1.0. `patternScale` multiplies page-unit hatch spacing by it. The bytes
+/// The layer scale `f64` of a td31 layer node whose name is at +674, +676 or +658; see
+/// `layerScaleAt`. One document's design layers read 100.0 and its sheet layers read 1.0. It
+/// sets `$LTSCALE`, the size of page-unit hatches, dimension markers and end markers. The bytes
 /// up to +508 are equal in `text2bim-2024` and `text2bim-2025`, and both read 50.0 here.
 pub const layer_scale_at = 248;
 
-/// The layer view matrix of a td31 layer node, at a fixed offset like `layer_scale_at`. It is
-/// 12 `f64`: a row-major 3x3 matrix M, then the translation t in mm. A reference export that
-/// applies it writes a layer point p at p M + t. An identity M with t = 0 is Top/Plan.
+/// The layer view matrix of a td31 layer node whose name is at +674, +676 or +658; see
+/// `layerViewAt`. It is 12 `f64`: a row-major 3x3 matrix M, then the translation t in mm. A
+/// reference export that applies it writes a layer point p at p M + t. An identity M with t = 0
+/// is Top/Plan.
 const layer_view_at = 360;
+
+/// The offset of the layer scale, by where the name sits. A record whose name is at +654 (the
+/// 72-byte node header that Vectorworks 2018 and 2019 write, after `widenNodes`) holds it 4 bytes
+/// earlier, at +244: the 4 such records of the corpus read 1, 1, 1 and 50 there and values such as
+/// 1.3e289 at +248. Every other layout holds it at `layer_scale_at`.
+pub fn layerScaleAt(name_at: usize) usize {
+    return if (name_at == 654) layer_scale_at - 4 else layer_scale_at;
+}
+
+/// The offset of the layer view matrix, by where the name sits: +356 when the name is at +654,
+/// where the 4 records of the corpus hold the identity with t = 0 and +360 reads denormals
+/// (5.3e-315), else `layer_view_at`.
+pub fn layerViewAt(name_at: usize) usize {
+    return if (name_at == 654) layer_view_at - 4 else layer_view_at;
+}
+
+/// The layer scale of the td31 layer node at `off`: `findLayerName`'s, read at `layerScaleAt`,
+/// for a record with a UTF-16 name. A Pascal record and a node with no name read
+/// `layer_scale_at`, and 1 when that lies past the stream.
+pub fn layerScale(stream: []const u8, off: usize) f64 {
+    if (off + 4 <= stream.len) {
+        const size = @min(@as(usize, std.mem.readInt(u32, stream[off..][0..4], .little)), stream.len - off);
+        if (findLayerName(stream, off, size)) |ln| if (ln.utf16) return ln.scale;
+    }
+    return if (off + layer_scale_at + 8 <= stream.len) coord(stream, off + layer_scale_at) else 1;
+}
 
 const LayerKind = enum { design, sheet, other };
 
@@ -1960,7 +2072,8 @@ const LayerName = struct {
 /// The size of that record after `widenNodes`.
 const pascal_layer_record = 812;
 const pascal_layer_name_at = 204;
-const pascal_layer_scale_at = 268;
+const pascal_layer_hidden_at = 268;
+const pascal_layer_scale_at = 300;
 const pascal_layer_scale_mark = 31;
 
 const pascal_layer_kind_at = 614;
@@ -1997,8 +2110,8 @@ pub fn findLayerName(stream: []const u8, off: usize, size: usize) ?LayerName {
             .kind_byte = stream[off + q - layer_kind_before_name],
             .active = stream[off + layer_active_at] & 1 != 0,
             .z = coord(stream, off + layerZAt(q)),
-            .scale = coord(stream, off + layer_scale_at),
-            .view = layerView(stream, off + layer_view_at),
+            .scale = coord(stream, off + layerScaleAt(q)),
+            .view = layerView(stream, off + layerViewAt(q)),
         };
     }
     return findPascalLayerName(stream, off, size);
@@ -2017,15 +2130,18 @@ fn findPascalLayerName(stream: []const u8, off: usize, size: usize) ?LayerName {
     if (nl < 1 or nl > 63) return null;
     const name = r[pascal_layer_name_at + 1 .. pascal_layer_name_at + 1 + nl];
     for (name) |c| if (c < 0x20 or c >= 0x7f) return null;
-    if (r[pascal_layer_kind_at] != 1) return null;
+    const is_2008 = r[4] == pascal_layer_scale_mark;
+    const kb = r[pascal_layer_kind_at];
+    if (kb != 1 and !(is_2008 and kb == 2)) return null;
     for (r[pascal_layer_zero_run[0]..pascal_layer_zero_run[1]]) |b| if (b != 0) return null;
     return .{
         .bytes = name,
         .utf16 = false,
         .title_len_at = null,
-        .kind_byte = r[pascal_layer_kind_at],
+        .kind_byte = kb,
+        .active = is_2008 and r[layer_active_at] & 1 != 0,
         .z = 0.0,
-        .scale = if (r[4] == pascal_layer_scale_mark) coord(r, pascal_layer_scale_at) else 0,
+        .scale = if (is_2008) coord(r, pascal_layer_scale_at) else 0,
     };
 }
 
@@ -2390,6 +2506,7 @@ pub fn cmdDecode(gpa: Allocator, io: Io, out: *Out, d: []const u8, list: bool, t
         });
         if (lay.header == vw2008_header) try out.print("  layout   fields moved to the 80-byte header; reference list {d} references; {d} empty type-128 nodes after rectangles left out; {d} records and {d} lists of other types not read\n", .{ lay.refs, lay.dropped, lay.unread, lay.unread_lists });
     }
+    if (lay.skipped != 0) try out.print("  layout   {d} header-only type-128 nodes left out; every offset below is in the stream without them\n", .{lay.skipped});
     try out.print("  file     size 0x{x:0>8}\n", .{d.len});
     const at_eof = st.end == d.len;
     try out.print("  self-check body-ends-at-EOF {s}\n", .{if (at_eof) "ok" else "FAIL"});
@@ -2527,8 +2644,9 @@ pub fn cmdDecode(gpa: Allocator, io: Io, out: *Out, d: []const u8, list: bool, t
     }
 }
 
-test "findLayerName: the VW20/VW21 record is read only as a design layer with zero elevation bytes" {
+test "findLayerName: the VW20/VW21 record is read only as a design layer with zero elevation bytes, and layerHidden reads +268" {
     var r = [_]u8{0} ** 812;
+    std.mem.writeInt(u32, r[0..4], r.len, .little);
     const name = "Design Layer-1";
     r[pascal_layer_name_at] = name.len;
     @memcpy(r[pascal_layer_name_at + 1 ..][0..name.len], name);
@@ -2539,12 +2657,38 @@ test "findLayerName: the VW20/VW21 record is read only as a design layer with ze
     try std.testing.expectEqual(name.len, ln.len());
     try std.testing.expectEqual(@as(u8, 'D'), ln.char(0));
     try std.testing.expectEqual(@as(?bool, null), ln.hasTitle(&r));
-    // A real VW20/VW21 Pascal layer holds other fields at +268 and zero at +4, so its scale stays 0.
-    std.mem.writeInt(u64, r[pascal_layer_scale_at..][0..8], 0x0000_0000_0046_0000, .little);
+    // A VW20/VW21 Pascal layer holds its visibility i16 at literal +268, right after the
+    // 64-byte name slot (+204..+268), and its scale f64 at literal +300.
+    try std.testing.expect(!layerHidden(&r, 0));
+    try std.testing.expectEqual(@as(?i16, null), pascalLayerUnknownVisibility(&r, 0));
+    std.mem.writeInt(i16, r[268..270], -1, .little);
+    try std.testing.expect(layerHidden(&r, 0));
+    try std.testing.expectEqual(@as(?i16, null), pascalLayerUnknownVisibility(&r, 0));
+    // Any other i16 at +268 is treated as visible and reported by `pascalLayerUnknownVisibility`.
+    std.mem.writeInt(i16, r[268..270], 2, .little);
+    try std.testing.expect(!layerHidden(&r, 0));
+    try std.testing.expectEqual(@as(?i16, 2), pascalLayerUnknownVisibility(&r, 0));
+    std.mem.writeInt(i16, r[268..270], 0, .little);
+    // An 80-byte UTF-16LE layer record with -1 at literal +216 and 0 at +268 is still hidden.
+    var r80 = [_]u8{0} ** 720;
+    std.mem.writeInt(u32, r80[0..4], r80.len, .little);
+    r80[674 - layer_kind_before_name] = 1;
+    std.mem.writeInt(u32, r80[674..678], 2, .little);
+    r80[678] = 'L';
+    std.mem.writeInt(i16, r80[216..218], -1, .little);
+    std.mem.writeInt(i16, r80[268..270], 7, .little);
+    try std.testing.expect(layerHidden(&r80, 0));
+    try std.testing.expectEqual(@as(?i16, null), pascalLayerUnknownVisibility(&r80, 0));
+    // Without `pascal_layer_scale_mark` at +4, a VW20/VW21 layer keeps scale 0.
+    std.mem.writeInt(u64, r[300..308], @bitCast(@as(f64, 1.0)), .little);
     try std.testing.expectEqual(@as(f64, 0), findLayerName(&r, 0, r.len).?.scale);
     r[4] = pascal_layer_scale_mark;
-    std.mem.writeInt(u64, r[pascal_layer_scale_at..][0..8], @bitCast(@as(f64, 8.0)), .little);
+    std.mem.writeInt(u64, r[300..308], @bitCast(@as(f64, 8.0)), .little);
     try std.testing.expectEqual(@as(f64, 8.0), findLayerName(&r, 0, r.len).?.scale);
+    // `layerScale`, which the complete export reads by node, keeps +248 for a Pascal record.
+    std.mem.writeInt(u64, r[248..256], @bitCast(@as(f64, 3.0)), .little);
+    try std.testing.expectEqual(@as(f64, 3.0), layerScale(&r, 0));
+    std.mem.writeInt(u64, r[248..256], 0, .little);
     r[4] = 0;
 
     r[pascal_layer_kind_at] = 2; // the sheet value is unconfirmed in this layout
@@ -2554,16 +2698,25 @@ test "findLayerName: the VW20/VW21 record is read only as a design layer with ze
     try std.testing.expect(findLayerName(&r, 0, r.len) == null);
 }
 
-test "findLayerName: the scale and view sit at fixed offsets, wherever the name is" {
-    for ([_]usize{ 674, 676, 658 }) |q| {
+test "findLayerName and layerScale: the scale and view are at +248 and +360, and at +244 and +356 when the name is at +654" {
+    for ([_]usize{ 674, 676, 658, 654 }) |q| {
         var r = [_]u8{0} ** 760;
+        std.mem.writeInt(u32, r[0..4], 760, .little);
         std.mem.writeInt(u32, r[q..][0..4], 2, .little);
         r[q + 4] = 'L';
-        std.mem.writeInt(u64, r[layer_scale_at..][0..8], @bitCast(@as(f64, 50)), .little);
-        std.mem.writeInt(u64, r[layer_view_at..][0..8], @bitCast(@as(f64, 0.25)), .little);
+        // The other place of each field holds what the 72-byte records hold there.
+        const s_at: usize = if (q == 654) 244 else 248;
+        const v_at: usize = if (q == 654) 356 else 360;
+        const other_s: usize = if (q == 654) 248 else 244;
+        std.mem.writeInt(u64, r[other_s..][0..8], @bitCast(@as(f64, 1.3e289)), .little);
+        std.mem.writeInt(u64, r[s_at..][0..8], @bitCast(@as(f64, 50)), .little);
+        std.mem.writeInt(u64, r[v_at..][0..8], @bitCast(@as(f64, 0.25)), .little);
+        try std.testing.expectEqual(s_at, layerScaleAt(q));
+        try std.testing.expectEqual(v_at, layerViewAt(q));
         const ln = findLayerName(&r, 0, r.len).?;
         try std.testing.expectEqual(@as(f64, 50), ln.scale);
         try std.testing.expectEqual(@as(f64, 0.25), ln.view.?[0]);
+        try std.testing.expectEqual(@as(f64, 50), layerScale(&r, 0));
     }
     var r = [_]u8{0} ** 760;
     std.mem.writeInt(u32, r[676..][0..4], 2, .little);
@@ -2571,6 +2724,14 @@ test "findLayerName: the scale and view sit at fixed offsets, wherever the name 
     @memcpy(r[layer_scale_at..][0..10], &[_]u8{ 0, 0, 0, 0, 0, 0, 0x49, 0x40, 0xd4, 0x69 });
     const ln = findLayerName(&r, 0, r.len).?;
     try std.testing.expectEqual(@as(f64, 50), ln.scale);
+}
+
+test "layerScale: a node with no layer name reads +248, and 1 when +248 lies past the stream" {
+    var r = [_]u8{0} ** 760;
+    std.mem.writeInt(u32, r[0..4], 760, .little);
+    std.mem.writeInt(u64, r[248..][0..8], @bitCast(@as(f64, 2.5)), .little);
+    try std.testing.expectEqual(@as(f64, 2.5), layerScale(&r, 0));
+    try std.testing.expectEqual(@as(f64, 1), layerScale(r[0..250], 0));
 }
 
 test "findLayerName: the active flag is bit 0x01 of the byte at +31 wherever the name is" {
@@ -2842,21 +3003,91 @@ test "widenNodes: an empty type-128 node right after a rectangle is left out and
     }
 }
 
+test "normaliseLayout: an 80-byte type-128 node with no marker is left out and counted; type 129, a marker or another size stops the walk" {
+    const gpa = std.testing.allocator;
+    // A chain of: rectangle, the type-128 node, polygon, terminator, every node but the type-128 one with the
+    // marker; the rectangle and the polygon name owner address 0x1000.
+    const Case = struct { td: u8, marker: bool, size: usize, skipped: usize };
+    for ([_]Case{
+        .{ .td = 128, .marker = false, .size = 80, .skipped = 1 },
+        .{ .td = 129, .marker = false, .size = 80, .skipped = 0 },
+        .{ .td = 128, .marker = true, .size = 80, .skipped = 0 },
+        .{ .td = 128, .marker = false, .size = 88, .skipped = 0 },
+    }) |c| {
+        var s: ArrayList(u8) = .empty;
+        defer s.deinit(gpa);
+        const Node = struct { size: usize, td: u8, marker: bool, owner: u64 };
+        for ([_]Node{
+            .{ .size = 188, .td = 3, .marker = true, .owner = 0x1000 },
+            .{ .size = c.size, .td = c.td, .marker = c.marker, .owner = 0 },
+            .{ .size = 144, .td = 5, .marker = true, .owner = 0x1000 },
+            .{ .size = 80, .td = 0, .marker = true, .owner = 0 },
+        }) |n| {
+            const at = s.items.len;
+            try s.appendNTimes(gpa, 0, n.size);
+            std.mem.writeInt(u32, s.items[at..][0..4], @intCast(n.size), .little);
+            if (n.marker) @memcpy(s.items[at + 8 .. at + 12], &NODE_MAGIC);
+            s.items[at + 25] = n.td;
+            std.mem.writeInt(u64, s.items[at + 0x26 ..][0..8], n.owner, .little);
+            if (n.td >= 128) {
+                s.items[at + 31] = 0x40;
+                @memset(s.items[at + 56 ..][0..16], 0xa5);
+            }
+        }
+        var dec: Decoded = .{};
+        defer dec.deinit(gpa);
+        try dec.list.appendSlice(gpa, s.items);
+        var lay = NodeLayout{};
+        const w = try normaliseLayout(gpa, dec.list.items, &lay, &dec);
+        try std.testing.expectEqual(@as(usize, 80), lay.header);
+        try std.testing.expectEqual(c.skipped, lay.skipped);
+        if (c.skipped == 1) {
+            try std.testing.expectEqual(s.items.len - 80, w.len);
+            try std.testing.expect(chainBreak(w, 0) == null);
+            // The polygon follows the rectangle and keeps its bytes, its owner address among them.
+            try std.testing.expectEqualSlices(u8, s.items[188 + 80 ..][0..144], w[188..][0..144]);
+            try std.testing.expectEqual(@as(u64, 0x1000), std.mem.readInt(u64, w[188 + 0x26 ..][0..8], .little));
+        } else {
+            try std.testing.expectEqualSlices(u8, s.items, w);
+            try std.testing.expectEqual(@as(?usize, 188), chainBreak(w, 0));
+        }
+    }
+}
+
 test "widenNodes: a 40-byte layer becomes the Pascal record, and an unmapped list opener keeps its list" {
     const gpa = std.testing.allocator;
     var s: ArrayList(u8) = .empty;
     defer s.deinit(gpa);
     const tag = try testNode2008(gpa, &s, 48, true, 76, 3, 0);
     @memcpy(tag[40..44], "TDMD");
-    // A layer with the name "Plan" at body +108, then an unmapped list opener (td65) holding one line.
+    // A layer with the 14-character name "Design Layer-1" at body +108, then a hidden design layer "ICONS - K times roman" (21 characters), a sheet layer "A200-FIRST FLOOR PLAN" (21 characters), and an unmapped list opener (td65) holding one line.
     const ly = try testNode2008(gpa, &s, 40 + 588, true, 31, 2, 0);
     ly[19] = 0x41;
-    ly[40 + 108] = 4;
-    @memcpy(ly[40 + 109 ..][0..4], "Plan");
+    const name0 = "Design Layer-1";
+    ly[40 + 108] = name0.len;
+    @memcpy(ly[40 + 109 ..][0..name0.len], name0);
     std.mem.writeInt(u64, ly[40 + 204 ..][0..8], @bitCast(@as(f64, 8.0)), .little);
+    ly[40 + 518] = 1;
     _ = try testNode2008(gpa, &s, 40 + 56, true, 65, 4, 0x1000);
     _ = try testNode2008(gpa, &s, 40 + 52, true, 2, 5, 0x2000);
     _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+    const ly_hid = try testNode2008(gpa, &s, 40 + 588, true, 31, 6, 0);
+    ly_hid[19] = 0x40;
+    const name_hid = "ICONS - K times roman";
+    ly_hid[40 + 108] = name_hid.len;
+    @memcpy(ly_hid[40 + 109 ..][0..name_hid.len], name_hid);
+    std.mem.writeInt(i16, ly_hid[40 + 172 ..][0..2], -1, .little);
+    std.mem.writeInt(u64, ly_hid[40 + 204 ..][0..8], @bitCast(@as(f64, 1.0)), .little);
+    ly_hid[40 + 518] = 1;
+    _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
+    const ly_sht = try testNode2008(gpa, &s, 40 + 588, true, 31, 7, 0);
+    ly_sht[19] = 0x40;
+    const name_sht = "A200-FIRST FLOOR PLAN";
+    ly_sht[40 + 108] = name_sht.len;
+    @memcpy(ly_sht[40 + 109 ..][0..name_sht.len], name_sht);
+    std.mem.writeInt(u64, ly_sht[40 + 204 ..][0..8], @bitCast(@as(f64, 1.0)), .little);
+    ly_sht[40 + 518] = 2;
     _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
     _ = try testNode2008(gpa, &s, 40, false, 0, 0, 0);
     var dec: Decoded = .{};
@@ -2868,10 +3099,11 @@ test "widenNodes: a 40-byte layer becomes the Pascal record, and an unmapped lis
     try std.testing.expectEqual(@as(u32, pascal_layer_record), std.mem.readInt(u32, w[lo..][0..4], .little));
     try std.testing.expectEqual(@as(u8, 31), w[lo + 25]);
     const ln = findLayerName(w, lo, pascal_layer_record).?;
-    try std.testing.expectEqualStrings("Plan", ln.bytes);
+    try std.testing.expectEqualStrings(name0, ln.bytes);
     try std.testing.expectEqual(@as(f64, 8.0), ln.scale);
     try std.testing.expectEqual(@as(u8, 1), ln.kind_byte);
-    try std.testing.expectEqual(@as(i16, 0), std.mem.readInt(i16, w[lo + layer_hidden_at ..][0..2], .little));
+    try std.testing.expect(ln.active);
+    try std.testing.expect(!layerHidden(w, lo));
     // The active-layer bit: VW13 +19 lands on +31.
     try std.testing.expectEqual(@as(u8, 1), w[lo + layer_active_at] & 1);
     const g = lo + pascal_layer_record;
@@ -2879,13 +3111,29 @@ test "widenNodes: a 40-byte layer becomes the Pascal record, and an unmapped lis
     try std.testing.expectEqual(@as(u8, 65), ownType(w, g));
     try std.testing.expectEqual(@as(u8, vw2008_unread), w[g + 136 + 25]);
     try std.testing.expectEqual(@as(u8, 2), ownType(w, g + 136));
+    const lo_hid = g + 136 + 132 + 80 + 80;
+    const ln_hid = findLayerName(w, lo_hid, pascal_layer_record).?;
+    try std.testing.expectEqualStrings(name_hid, ln_hid.bytes);
+    try std.testing.expectEqual(@as(u8, 1), ln_hid.kind_byte);
+    try std.testing.expect(!ln_hid.active);
+    try std.testing.expect(layerHidden(w, lo_hid));
+    try std.testing.expectEqual(@as(i16, -1), std.mem.readInt(i16, w[lo_hid + 268 ..][0..2], .little));
+    try std.testing.expectEqual(@as(f64, 8.0), @as(f64, @bitCast(std.mem.readInt(u64, w[lo + 300 ..][0..8], .little))));
+    const lo_sht = lo_hid + pascal_layer_record + 80;
+    const ln_sht = findLayerName(w, lo_sht, pascal_layer_record).?;
+    try std.testing.expectEqualStrings(name_sht, ln_sht.bytes);
+    try std.testing.expectEqual(@as(u8, 2), ln_sht.kind_byte);
+    try std.testing.expect(!ln_sht.active);
+    try std.testing.expect(!layerHidden(w, lo_sht));
     try std.testing.expectEqual(@as(usize, 2), lay.unread);
     try std.testing.expectEqual(@as(usize, 1), lay.unread_lists);
-    // The lists still balance: the layer and the list each close, and one terminator closes the root.
+    // The lists still balance: the layers and the list each close, and one terminator closes the root.
     var tree = try parseTree(gpa, w);
     defer treeDeinit(&tree, gpa);
     const walk = try walkNodes(w);
     try std.testing.expectEqualStrings("", walk.stopped);
+    try std.testing.expectEqual(@as(usize, 2), walk.layers);
+    try std.testing.expectEqual(@as(usize, 1), walk.sheets);
     try std.testing.expectEqual(@as(usize, 1), walk.types[65]);
     try std.testing.expectEqual(@as(usize, 1), walk.types[2]);
 }

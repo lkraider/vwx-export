@@ -21,9 +21,11 @@
 #              fixture, against tests/golden.
 #              tools/make_synthetic.py and tools/make_unit_fixtures.py write the fixtures for each run.
 #   cli        --version prints build.zig.zon's version; an unrecognised flag writes no file and exits
-#              non-zero; a valid export writes one
+#              non-zero; a valid export writes one; an output path whose parent is missing is refused
+#              before the export runs. It exports a rosetta source (ROSETTA_DIR)
 #   exitcodes  the exit status of every command on malformed inputs made from a rosetta source
-#              (tools/lib/corpus/fuzz.py --check): truncations, byte flips, node header flips
+#              (tools/lib/corpus/fuzz.py --check): truncations, byte flips, node header flips. It needs
+#              the rosetta corpus (ROSETTA_DIR)
 #   selftests  the cases of tests/compare, tests/render, tests/solid-visual, tests/solid-placement and tests/acis
 #   coverage   docs/COVERAGE.md is what tools/coverage.py writes from the committed scoreboards
 #   rosetta    tools/rosetta-check.sh in the default and match modes, each against its committed
@@ -318,59 +320,123 @@ if want cli; then
         (cd "$d" && "$VWX" dxf "$src" "$d/good.dxf") > /dev/null 2>&1 || st=$?
         [ "$st" -eq 0 ] || echo "a valid export failed (exit $st)" >> "$got"
         [ -s "$d/good.dxf" ] || echo "a valid export wrote no file" >> "$got"
+        # A flag may stand before, between or after the paths, and the export is the same. After `--`
+        # every argument is a path, so a file whose name starts with `-` is named there; without `--`
+        # that name is a flag, and nothing is written.
+        mkdir -p "$d/last" "$d/first" "$d/mid"
+        st=0
+        (cd "$d" && "$VWX" dxf "$src" "$d/last/o.dxf" --match-vectorworks) > /dev/null 2>&1 || st=$?
+        (cd "$d" && "$VWX" dxf --match-vectorworks "$src" "$d/first/o.dxf") > /dev/null 2>&1 || st=$?
+        (cd "$d" && "$VWX" dxf "$src" --match-vectorworks "$d/mid/o.dxf") > /dev/null 2>&1 || st=$?
+        [ "$st" -eq 0 ] || echo "an export with the flag first or between the paths failed (exit $st)" >> "$got"
+        cmp -s "$d/last/o.dxf" "$d/first/o.dxf" || echo "the flag first gave another DXF than the flag last" >> "$got"
+        cmp -s "$d/last/o.dxf" "$d/mid/o.dxf" || echo "the flag between the paths gave another DXF than the flag last" >> "$got"
+        cp "$src" "$d/-lead.vwx"
+        st=0
+        (cd "$d" && "$VWX" dxf -- -lead.vwx dash.dxf) > /dev/null 2>&1 || st=$?
+        [ "$st" -eq 0 ] && [ -s "$d/dash.dxf" ] || echo "a file named -lead.vwx after -- did not export (exit $st)" >> "$got"
+        st=0
+        (cd "$d" && "$VWX" dxf -lead.vwx nodash.dxf) > /dev/null 2>&1 || st=$?
+        [ "$st" -ne 0 ] || echo "-lead.vwx without -- was read as a path (exit 0)" >> "$got"
+        [ ! -e "$d/nodash.dxf" ] || echo "-lead.vwx without -- wrote nodash.dxf" >> "$got"
+        # `diff` takes its two paths around its flags too: the first is ours, the second the reference.
+        st=0
+        out=$("$VWX" diff "$d/good.dxf" "$d/last/o.dxf" 2> /dev/null) || st=$?
+        [ "$st" -eq 0 ] || echo "diff <ours> <ref> exited $st" >> "$got"
+        printf '%s\n' "$out" | grep -q '^ours .*good\.dxf: ' || echo "diff <ours> <ref> did not name good.dxf as ours" >> "$got"
+        printf '%s\n' "$out" | grep -q '^ref  .*last/o\.dxf: ' || echo "diff <ours> <ref> did not name last/o.dxf as the reference" >> "$got"
+        st=0
+        out=$("$VWX" diff "$d/good.dxf" "$d/last/o.dxf" --check 2> /dev/null) || st=$?
+        st2=0
+        out2=$("$VWX" diff "$d/good.dxf" --check "$d/last/o.dxf" 2> /dev/null) || st2=$?
+        [ "$st" -eq "$st2" ] && [ "$out" = "$out2" ] || echo "diff <ours> --check <ref> gave another output or exit than diff <ours> <ref> --check" >> "$got"
         # Subcommand help exits 0 and prints usage; each wrong input or flag names the path or flag
-        # and the reason.
+        # and the reason. A path is matched by its last components: on Windows the binary gets the
+        # shell's /c/... path as C:/... and prints that.
         for hcmd in info dxf sections decode visible solid strings media points audit diff digests; do
             st=0
             out=$("$VWX" "$hcmd" --help 2>&1) || st=$?
             [ "$st" -eq 0 ] || echo "$hcmd --help exited $st" >> "$got"
             printf '%s\n' "$out" | grep -q '^usage: vwx-export' || echo "$hcmd --help printed no usage" >> "$got"
         done
+        # `--help` prints the short usage on stdout and exits 0; a usage error prints its error line
+        # and the same short usage on stderr, and exits 1. Neither scrolls off a screen.
+        st=0
+        out=$("$VWX" --help 2> /dev/null) || st=$?
+        [ "$st" -eq 0 ] || echo "--help exited $st" >> "$got"
+        n=$(printf '%s\n' "$out" | wc -l)
+        [ "$n" -le 30 ] || echo "--help printed $n lines on stdout, more than 30" >> "$got"
+        printf '%s\n' "$out" | grep -q 'vwx-export <command> --help' || echo "--help does not name <command> --help" >> "$got"
+        out=$("$VWX" dxf --help 2> /dev/null) || st=$?
+        printf '%s\n' "$out" | grep -q -- '--match-vectorworks' || echo "dxf --help printed no --match-vectorworks on stdout" >> "$got"
+        # `--help` anywhere among the flags, after the paths too, prints the command's help and writes nothing.
+        st=0
+        out=$(cd "$d" && "$VWX" dxf "$src" helped.dxf --match-vectorworks --help 2> /dev/null) || st=$?
+        [ "$st" -eq 0 ] || echo "dxf <in> <out> --match-vectorworks --help exited $st" >> "$got"
+        printf '%s\n' "$out" | grep -q '^usage: vwx-export dxf' || echo "dxf <in> <out> --help printed no dxf usage on stdout" >> "$got"
+        [ ! -e "$d/helped.dxf" ] || echo "dxf <in> <out> --help wrote helped.dxf" >> "$got"
+        st=0
+        out=$("$VWX" bogus 2>&1 > /dev/null) || st=$?
+        n=$(printf '%s\n' "$out" | wc -l)
+        [ "$st" -eq 1 ] && [ "$n" -le 31 ] || echo "a usage error exited $st with $n lines on stderr" >> "$got"
         mkdir -p "$d/dir"
         st=0; out=$("$VWX" info "$d/no-such.vwx" 2>&1) || st=$?
         [ "$st" -eq 1 ] || echo "missing input exited $st" >> "$got"
         printf '%s\n' "$out" | grep -q "no-such.vwx: no such file or directory" || echo "missing input did not name path and reason: $out" >> "$got"
         st=0; out=$("$VWX" info "$d/dir" 2>&1) || st=$?
         [ "$st" -eq 1 ] || echo "directory input exited $st" >> "$got"
-        printf '%s\n' "$out" | grep -q "$d/dir: is a directory" || echo "directory input did not name path and reason: $out" >> "$got"
+        printf '%s\n' "$out" | grep -q "bad-args/dir: is a directory" || echo "directory input did not name path and reason: $out" >> "$got"
         st=0; out=$("$VWX" dxf "$src" "$d/dir" 2>&1) || st=$?
         [ "$st" -eq 1 ] || echo "directory output exited $st" >> "$got"
-        printf '%s\n' "$out" | grep -q "$d/dir: is a directory" || echo "directory output did not name path and reason: $out" >> "$got"
+        printf '%s\n' "$out" | grep -q "bad-args/dir: is a directory" || echo "directory output did not name path and reason: $out" >> "$got"
+        # The output path is checked before the export runs: the error names the missing parent,
+        # and no export phase appears in the timings.
         st=0; out=$("$VWX" dxf "$src" "$d/no-dir/out.dxf" 2>&1) || st=$?
         [ "$st" -eq 1 ] || echo "missing output parent exited $st" >> "$got"
-        printf '%s\n' "$out" | grep -q "no-dir/out.dxf: no such file or directory" || echo "missing output parent did not name path and reason: $out" >> "$got"
+        printf '%s\n' "$out" | grep -q "bad-args/no-dir: no such file or directory" || echo "missing output parent did not name the parent and reason: $out" >> "$got"
+        ! printf '%s\n' "$out" | grep -q '^ *decode ' || echo "missing output parent: the export ran before the path was refused" >> "$got"
+        [ ! -e "$d/no-dir" ] || echo "missing output parent: no-dir was created" >> "$got"
         st=0; out=$("$VWX" info "$d/good.dxf" 2>&1) || st=$?
         [ "$st" -eq 1 ] || echo "info on non-.vwx exited $st" >> "$got"
         printf '%s\n' "$out" | grep -q "not a .vwx document" || echo "info on non-.vwx did not name reason: $out" >> "$got"
         st=0; out=$("$VWX" strings "$d/good.dxf" 2>&1) || st=$?
         [ "$st" -eq 1 ] || echo "strings on non-.vwx exited $st" >> "$got"
         printf '%s\n' "$out" | grep -q "not a .vwx document" || echo "strings on non-.vwx did not name reason: $out" >> "$got"
+        # "<arguments>|<error text>": a Windows path such as D:\a\... holds a colon, so the
+        # separator is |.
         for bad_arg in \
-            "bogus:unknown command bogus" \
-            "info:info needs an input path" \
-            "dxf $src:dxf needs an output path" \
-            "media $src:media needs an output directory" \
-            "dxf $src $d/u.dxf --unit=furlong:--unit takes mm, cm, m, in or ft, not furlong" \
-            "dxf $src $d/u.dxf --text-ascent=abc:--text-ascent takes a number, not abc" \
-            "dxf $src $d/u.dxf --hide-class-ref=abc:--hide-class-ref takes a reference number, not abc" \
-            "points $src $d/u.obj --min-run=abc:--min-run takes an integer, not abc" \
-            "points $src $d/u.obj --max-extent=abc:--max-extent takes a number, not abc" \
-            "points $src $d/u.obj --max-step=abc:--max-step takes a number, not abc" \
-            "info $src --bogus:info does not take --bogus" \
-            "sections $src --bogus:sections takes --list, not --bogus" \
-            "decode $src --bogus:decode takes --list and --dump=, not --bogus" \
-            "decode $src --dump=:--dump takes a path" \
-            "strings $src --bogus:strings does not take --bogus" \
-            "media $src -o:the output directory is positional; -o is not a path" \
-            "media $src $d/dir --bogus:media does not take --bogus"; do
-            cmd_part=${bad_arg%%:*}
-            want_err=${bad_arg#*:}
+            "bogus|unknown command bogus" \
+            "info|info needs an input path" \
+            "dxf $src|dxf needs an output path" \
+            "media $src|media needs an output directory" \
+            "dxf $src $d/u.dxf --unit=furlong|--unit takes mm, cm, m, in or ft, not furlong" \
+            "dxf $src $d/u.dxf --text-ascent=abc|--text-ascent takes a number, not abc" \
+            "dxf $src $d/u.dxf --hide-class-ref=abc|--hide-class-ref takes a reference number, not abc" \
+            "points $src $d/u.obj --min-run=abc|--min-run takes an integer, not abc" \
+            "points $src $d/u.obj --max-extent=abc|--max-extent takes a number, not abc" \
+            "points $src $d/u.obj --max-step=abc|--max-step takes a number, not abc" \
+            "info $src --bogus|info does not take --bogus" \
+            "sections $src --bogus|sections takes --list, not --bogus" \
+            "decode $src --bogus|decode takes --list and --dump=, not --bogus" \
+            "decode $src --dump=|--dump takes a path" \
+            "strings $src --bogus|strings does not take --bogus" \
+            "media $src -o|media needs an output directory" \
+            "dxf -o $d/fo.dxf $src|unrecognised argument -o" \
+            "dxf --unit mm $src $d/fu.dxf|--unit takes =mm, =cm, =m, =in or =ft" \
+            "media $src $d/dir --bogus|media does not take --bogus" \
+            "dxf $src $d/u.dxf --vw-export=all-design|--vw-export=all-design applies with --match-vectorworks" \
+            "dxf $src $d/u.dxf --match-vectorworks --vw-export=current-layer --vw-export=all-design|--vw-export=current-layer and --vw-export=all-design cannot be used together" \
+            "dxf $src $d/u.dxf --match-vectorworks --vw-export=all-design --vw-export=current-layer|--vw-export=current-layer and --vw-export=all-design cannot be used together"; do
+            cmd_part=${bad_arg%%|*}
+            want_err=${bad_arg#*|}
             st=0
             # shellcheck disable=SC2086
             out=$("$VWX" $cmd_part 2>&1) || st=$?
             [ "$st" -eq 1 ] || echo "'$cmd_part' exited $st" >> "$got"
             printf '%s\n' "$out" | grep -Fq "vwx-export: error: $want_err" || echo "'$cmd_part' missing 'vwx-export: error: $want_err'" >> "$got"
         done
+        # A bad flag before the paths is named before the input is opened, and nothing is written.
+        [ ! -e "$d/fo.dxf" ] && [ ! -e "$d/fu.dxf" ] || echo "a bad flag before the paths wrote a file" >> "$got"
         if [ -s "$got" ]; then
             bad "$label"
             sed 's/^/        /' "$got"
@@ -447,7 +513,13 @@ if want selftests; then
             ok "render selftest ($(grep -c '^  ok' "$WORK/render.got") cases)"
         else
             bad "render selftest"
-            grep '^  FAIL' "$WORK/render.got" | sed 's/^/        /'
+            # A case that fails prints a FAIL line; a script that stops before its cases (an
+            # exception) prints none, and then its last lines say why.
+            if grep -q '^  FAIL' "$WORK/render.got"; then
+                grep '^  FAIL' "$WORK/render.got" | sed 's/^/        /'
+            else
+                tail -n 12 "$WORK/render.got" | sed 's/^/        /'
+            fi
         fi
     fi
 fi

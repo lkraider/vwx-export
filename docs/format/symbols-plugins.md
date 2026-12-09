@@ -116,8 +116,9 @@ stored name holds a suffix. The application's own DXF export does split them, an
 
 A group (type 11) has no name: 639 of the 860 rosetta groups have ref 0, and the name table holds none. The
 exporter writes a drawn group as an anonymous block named `Group`, `Group-1` and on, as the application's export
-does, numbered across the document in the order each group's content ends in the stream (`groupPlaceholder`,
-`assignGroupNames`).
+does, numbered across the document (`groupPlaceholder`, `assignGroupNames`). A group on a layer takes its place where
+its content ends in the stream. A group in a symbol definition takes its place where the symbol is first placed
+outside definitions (`firstUse`), and the groups of one definition follow the order their content ends.
 
 A **component group** is a group whose `+0x2f` low nibble is 2 (nodes.md, "The header"). It is not drawing of its
 own: it holds an alternative representation, such as a wrapped copy of the 2D drawing or another view. Every one
@@ -127,6 +128,9 @@ nibble is also 2 on many nodes of other types, so a reader tests it on groups on
 
 A group directly under a definition is drawn as its own block, placed at the origin, when it holds a 2D node, or an
 instance or plug-in that draws 2D; a component group, or a group that holds 3D only, is not (`drawnDefinitionGroup`).
+With `--match-vectorworks`, a 2D node on a working plane (byte `+53` 0x80) counts as 3D there: the application draws
+it with the symbol's 3D part, in its own plane, so a group whose 2D nodes all lie on working planes is not drawn in
+the plan block.
 
 ## Plug-in objects (type 86)
 
@@ -168,7 +172,9 @@ node of the plug-in has the same **plug-in key** (`emitPluginDefinition`):
 - `pluginNestedKey`, for a nested plug-in: its header box, `+240` to `+328` (matrix, x and y), and the sum of the
   keys of the nodes under it. Two nested plug-ins that differ only in ref and owner are one.
 
-The exporter leaves out data groups.
+The exporter leaves out data groups. In every mode it also leaves out the groups of a plug-in that holds another
+plug-in as a direct child: the application writes the inner plug-in and none of the groups (`holdsPlugin`; rosetta
+`building.site_model.points`).
 
 ### Block names
 
@@ -199,7 +205,13 @@ polyline, direct lines, and last a group that wraps a group of lines.
   products, which the application's export keeps as anonymous blocks (`wallHasGroupProducts`). Such a wall stores
   its polygons and face lines twice, inline and in the product groups, and the exporter skips the inline repeat
   and lines on the centreline (`wallInlineRepeat`). None of the rosetta walls has them; on one measured document
-  every wall does.
+  every wall does. A wall can also store a component twice inline: an outline copy, marked by `wallOutline`, which
+  draws nothing, and then a fill copy. The outline copy does not make the fill copy a repeat, so the fill copy is
+  written.
+- **Component fills.** A white component's fill is a `WIPEOUT` under fill pattern 1, a `SOLID` of colour 255 for a
+  4-corner polygon with a pattern fill, and a solid `HATCH` of colour 255 for another outline with a bitmap pattern
+  (3 to 71) (`wallComponent`, `wallPatternSolid`, `wallPatternHatch`). A filled polygon in a group of the wall takes
+  the same rule; one with no fill keeps the rules of the group's block.
 - **Under a wall.** A node is in a wall when a type 68 is among its ancestors in the tree (`underWall`).
 
 **Doors and windows.** A door or window placed in a wall is a direct child of the wall: an instance in
@@ -208,10 +220,12 @@ frame: their translations are in the layer's coordinates, inside the wall's head
 
 Sources: `instanceTarget`, `keepsPlan`, `treeClassify`, `insertCloses`, `definitionThreeDOnly`,
 `definitionDraws3dOnly`, `componentGroup`, `topViewGroup`, `pluginDataGroup`, `emitPluginDefinition`, `pluginKey`,
-`pluginNestedKey`, `Complete.hybridName`, `groupPlaceholder` and `assignGroupNames` in `src/complete_export.zig`;
+`pluginNestedKey`, `holdsPlugin`, `Complete.hybridName`, `groupPlaceholder`, `firstUse` and `assignGroupNames` in
+`src/complete_export.zig`;
 `symbolDefAddr`, `placementOf`, `instanceScale`, `instancePlacement`, `symbolPlacement`, `framePlacement`,
 `decomposeFull` and `planBlockKeepsName` in `src/placement.zig`; `findRefList` in `src/vwx_container.zig`;
 `writeInsertFull`, `writePluginInsert`, `blockName`, `typeNameBlock`, `pluginTypeName`, `planBlockName` and
 `threeDName` in `src/record_attrs.zig`; `drawnDefinitionGroup`, `underWall`, `wallHasGroupProducts`,
-`wallLineWrapper`, `wallOutline` and `wallInlineRepeat` in `src/node_tree.zig`;
+`wallLineWrapper`, `wallOutline`, `wallInlineRepeat`, `wallComponent`, `wallPatternSolid` and `wallPatternHatch` in
+`src/node_tree.zig`;
 rosetta measurements on 2026-11-08 (the 186 sources and their reference DXF files).

@@ -11,7 +11,7 @@
 //! - `+50` u16 plane frame index. `+53` plane frame flag. The exporter applies a plane frame only
 //!   when `+53` is 0x80 (`bezierSpline`, `symbolPlacement`). The corpus also holds 0x00 and
 //!   0xff there. This module refuses 0x80 with `plane_frame` and reads the other values as
-//!   unframed.
+//!   unframed. A td14 with 0x80 is placed in its frame when `Options.plane_table` is given.
 //! - `+104` rect (top, left, bottom, right) = (ymax, xmin, ymin, xmax) in document mm.
 //!
 //! Coordinates are document mm in the frame of the node's container. The caller applies the
@@ -43,7 +43,9 @@
 //! origin at +212 and the image box at +236 and +244. The references of annotation.bitmap.asym
 //! (0°) and annotation.bitmap.rotated_cropped (30°) place pixel row 0 at the box top. `decodeAt`
 //! decodes a td14 whose matrix is a rotation about z and whose placed box spans the header
-//! rect. It refuses a mirror and a tilt with `image_orientation_unverified`. In 51 corpus nodes
+//! rect. It refuses a mirror and a tilt with `image_orientation_unverified`. A td14 in a plane
+//! frame is placed in the frame and projected to the plan, as Vectorworks writes it; its own
+//! matrix may then be a mirror, and the projected one may not. In 51 corpus nodes
 //! the header rect differs from the placed box. 50 of them hold a header rect inside the box,
 //! which matches a crop (`PaintPlacement.rect_inside`). `decodeAt` decodes them with
 //! `Image.cropped` and refuses the other one with `image_cropped`.
@@ -115,6 +117,9 @@ pub const Options = struct {
     /// The offset of the td85 whose cached mesh the td95 result replaces. When the placed wire
     /// extent misses the td95 world box, the frame check measures the wire against this mesh.
     mesh: ?usize = null,
+    /// The offset of the plane-frame table (`writer2d.isPlaneTable`). A td14 with 0x80 at +53
+    /// is placed in frame `+50` of it. Without it such a td14 refuses with `plane_frame`.
+    plane_table: ?usize = null,
 };
 
 pub const Category = enum {
@@ -352,7 +357,7 @@ pub fn decodeAt(stream: []const u8, off: usize, opt: Options) Result {
         locus_type => decodeLocus(stream, id),
         rbox_type => decodeRbox(stream, id),
         solid_type => decodeSolid(stream, id, opt),
-        paint_type => decodePaint(stream, id, opt.limits),
+        paint_type => decodePaint(stream, id, opt),
         light_type => refuse(.light_semantics_unverified, 140, "td81 light: position, direction and light kind are unverified"),
         dim_type => refuse(.dimension_deferred, 0, "td63 dimension: no DIMENSION writer, complete_export.zig writes the descendants"),
         viewport_type => refuse(.view_selector_deferred, 0, "td122: view and projection selectors are deferred"),
@@ -677,6 +682,13 @@ pub fn paintPlacement(stream: []const u8, off: usize) ?PaintPlacement {
     p.origin = .{ f64At(stream, off + paint_origin_at), f64At(stream, off + paint_origin_at + 8) };
     for (p.rot) |x| if (!std.math.isFinite(x)) return null;
     if (!std.math.isFinite(p.origin[0]) or !std.math.isFinite(p.origin[1]) or !std.math.isFinite(p.width) or !std.math.isFinite(p.height)) return null;
+    p.rect = .{ f64At(stream, off + 104), f64At(stream, off + 112), f64At(stream, off + 120), f64At(stream, off + 128) };
+    fitRect(&p);
+    return p;
+}
+
+/// Set `rect_dev` and `rect_inside` from the placed box and the header rect.
+fn fitRect(p: *PaintPlacement) void {
     var lo = [2]f64{ std.math.inf(f64), std.math.inf(f64) };
     var hi = [2]f64{ -std.math.inf(f64), -std.math.inf(f64) };
     for ([_][2]f64{ .{ 0, 0 }, .{ p.width, 0 }, .{ 0, -p.height }, .{ p.width, -p.height } }) |c| {
@@ -686,18 +698,14 @@ pub fn paintPlacement(stream: []const u8, off: usize) ?PaintPlacement {
             hi[k] = @max(hi[k], w[k]);
         }
     }
-    const top = f64At(stream, off + 104);
-    const left = f64At(stream, off + 112);
-    const bottom = f64At(stream, off + 120);
-    const right = f64At(stream, off + 128);
-    p.rect = .{ top, left, bottom, right };
+    const top, const left, const bottom, const right = p.rect;
     p.rect_dev = @max(@abs(lo[0] - left), @abs(hi[0] - right), @abs(lo[1] - bottom), @abs(hi[1] - top));
     const e = 1e-6 * @max(@abs(p.width), @abs(p.height));
     p.rect_inside = left >= lo[0] - e and right <= hi[0] + e and bottom >= lo[1] - e and top <= hi[1] + e;
-    return p;
 }
 
-/// A td14 bitmap with a rotation about z.
+/// A td14 bitmap with a rotation about z, or a td14 in a plane frame projected to the plan. An
+/// image in a vertical frame has a zero pixel vector, as in the Vectorworks DXF.
 ///
 /// Writer contract: one DXF IMAGE of `raster.width` × `raster.height` pixels. Its insertion
 /// point is `place.toWorld(0, -height)` · k. Its pixel vectors are `place.rot[0..2]` ·
@@ -712,19 +720,62 @@ pub const Image = struct {
     cropped: bool = false,
 };
 
-fn decodePaint(s: []const u8, id: Identity, lim: Limits) Result {
+/// The frame of the node at `o` (a td14 image, or a box that `writer2d.tiltedFrameAt` takes) in
+/// the plane table at `table`: a row-major 3x3 matrix F and a translation f, or null when the
+/// index at +50 is past the table, a value is nonfinite or F is not orthonormal.
+pub fn planeFrame(s: []const u8, table: usize, o: usize) ?[12]f64 {
+    if (table + 124 > s.len) return null;
+    const i: usize = std.mem.readInt(u16, s[o + frame_index_at ..][0..2], .little);
+    if (i >= u32At(s, table + 120)) return null;
+    const at = table + 130 + 96 * i;
+    if (at + 96 > s.len) return null;
+    var f: [12]f64 = undefined;
+    for (&f, 0..) |*x, j| {
+        x.* = f64At(s, at + 8 * j);
+        if (!std.math.isFinite(x.*)) return null;
+    }
+    for (0..3) |a| for (0..3) |b| {
+        const d = f[3 * a] * f[3 * b] + f[3 * a + 1] * f[3 * b + 1] + f[3 * a + 2] * f[3 * b + 2];
+        if (!near(d, if (a == b) 1 else 0, 1)) return null;
+    };
+    return f;
+}
+
+fn decodePaint(s: []const u8, id: Identity, opt: Options) Result {
     const o = id.offset;
     if (id.size < paint_height_at + 8) return refuse(.truncated, 0, "node shorter than its layout");
-    if (s[o + frame_flag_at] == 0x80) return refuse(.plane_frame, frame_flag_at, "td14 in a plane frame");
-    const p = paintPlacement(s, o) orelse return refuse(.nonfinite, paint_rot_at, "td14 placement");
+    const frame: ?[12]f64 = if (s[o + frame_flag_at] != 0x80) null else if (opt.plane_table) |t|
+        planeFrame(s, t, o) orelse return refuse(.plane_frame, frame_index_at, "td14 plane frame: no orthonormal frame at +50")
+    else
+        return refuse(.plane_frame, frame_flag_at, "td14 in a plane frame");
+    var p = paintPlacement(s, o) orelse return refuse(.nonfinite, paint_rot_at, "td14 placement");
     const r = p.rot;
     const tilt = r[2] != 0 or r[5] != 0 or r[6] != 0 or r[7] != 0 or r[8] != 1;
-    if (tilt or !near(r[0], r[4], 1) or !near(r[1], -r[3], 1) or !near(r[0] * r[0] + r[1] * r[1], 1, 1))
+    if (tilt or !near(r[0] * r[0] + r[1] * r[1], 1, 1) or !near(r[3] * r[3] + r[4] * r[4], 1, 1) or !near(r[0] * r[3] + r[1] * r[4], 0, 1))
         return refuse(.image_orientation_unverified, paint_rot_at, "td14 image: the matrix is other than a rotation about z");
     if (!(p.width > 0 and p.height > 0)) return refuse(.image_box, paint_width_at, "td14 image box");
+    // A framed image lies in the plane of its frame: a point q of its placement is at
+    // Fᵀ(q, 0) + f. The plan keeps x and y of that point, so an image in a vertical frame has a
+    // zero vector along the axis that the frame turns into z. The three plan scans of one
+    // plan, in frames 0 and 1 (identity, f.z = -100) and 4 (a vertical plane, whose td14 matrix
+    // alone is a mirror), give the three Vectorworks IMAGE insertions and pixel vectors to the
+    // last printed digit this way.
+    if (frame) |f| {
+        var q = p;
+        for (0..2) |c| {
+            q.rot[c] = r[0] * f[c] + r[1] * f[3 + c];
+            q.rot[3 + c] = r[3] * f[c] + r[4] * f[3 + c];
+            q.origin[c] = p.origin[0] * f[c] + p.origin[1] * f[3 + c] + f[9 + c];
+        }
+        fitRect(&q);
+        p = q;
+    }
+    // A mirror in the plan is unverified: no reference holds one.
+    if (p.rot[0] * p.rot[4] - p.rot[1] * p.rot[3] < -1e-9)
+        return refuse(.image_orientation_unverified, paint_rot_at, "td14 image: the plan matrix is a mirror");
     const cropped = p.rect_dev > 1e-6 * @max(p.width, p.height);
     if (cropped and !p.rect_inside) return refuse(.image_cropped, rect_at, "td14 image: the header rect lies outside the placed box");
-    const raster = paintRaster(s, o, lim) catch return refuse(.image_raster, 136, "td14 image: no valid PNG or JPEG");
+    const raster = paintRaster(s, o, opt.limits) catch return refuse(.image_raster, 136, "td14 image: no valid PNG or JPEG");
     return .{ .image = .{ .id = id, .place = p, .raster = raster, .cropped = cropped } };
 }
 
@@ -1171,6 +1222,52 @@ fn pngChunk(out: []u8, kind: *const [4]u8, data: []const u8) usize {
     return 12 + data.len;
 }
 
+/// The size of a `paintTestNode`.
+pub const paint_test_size = 900 + 8 + 25 + 12 + 12 + 4;
+
+/// Test fixture for other modules: write over `node`, a zeroed td14 of `paint_test_size`
+/// bytes, the placement of the annotation.bitmap.asym td14 at 174989 and a `w` x `h` PNG,
+/// so that `decodeAt` gives an image.
+pub fn paintTestNode(node: []u8, w: u32, h: u32) void {
+    const put = struct {
+        fn f(b: []u8, at: usize, v: f64) void {
+            std.mem.writeInt(u64, b[at..][0..8], @bitCast(v), .little);
+        }
+    }.f;
+    put(node, 104, 140.73732193732195);
+    put(node, 112, -191.1059829059829);
+    put(node, 120, -159.12378917378913);
+    put(node, 128, 214.58846153846156);
+    put(node, 140, 1);
+    put(node, 172, 1);
+    put(node, 204, 1);
+    put(node, 212, -191.1059829059829);
+    put(node, 220, 140.73732193732195);
+    put(node, 236, 405.69444444444446);
+    put(node, 244, 299.8611111111111);
+    const p = 888;
+    @memcpy(node[p..][0..8], png_sig);
+    var ihdr: [13]u8 = @splat(0);
+    std.mem.writeInt(u32, ihdr[0..4], w, .big);
+    std.mem.writeInt(u32, ihdr[4..8], h, .big);
+    ihdr[8] = 8;
+    ihdr[9] = 3;
+    var c: usize = p + 8;
+    c += pngChunk(node[c..], "IHDR", &ihdr);
+    c += pngChunk(node[c..], "IDAT", "");
+    _ = pngChunk(node[c..], "IEND", "");
+}
+
+test "paintTestNode decodes as the image of paintFixture" {
+    var buf: [paint_test_size + 64]u8 = @splat(0);
+    std.mem.writeInt(u32, buf[0..4], paint_test_size, .little);
+    buf[type_at] = paint_type;
+    paintTestNode(buf[0..paint_test_size], 23, 17);
+    const m = decodeAt(&buf, 0, .{}).image;
+    try testing.expectEqual(@as(u32, 23), m.raster.width);
+    try testing.expectEqual(@as(usize, 888), m.raster.at);
+}
+
 fn paintFixture(b: *Builder, w: u32, h: u32) struct { off: usize, png: usize, len: usize } {
     const size = 900 + 8 + 25 + 12 + 12 + 4;
     const o = b.node(paint_type, size, 1);
@@ -1259,6 +1356,61 @@ test "td14: a rotation about z decodes, a crop decodes as cropped, and a mirror,
     try testing.expectEqual(Category.plane_frame, decodeAt(b.s(), o, .{}).refused.category);
     b.buf[o + frame_flag_at] = 0;
     try testing.expect(decodeAt(b.s(), o, .{}) == .image);
+}
+
+test "td14: an image in a plane frame is placed in the frame and projected to the plan, as Vectorworks writes it" {
+    var b = Builder{};
+    // A plane table of 5 frames: frame 0 the identity 100 mm down, frame 4 a vertical plane,
+    // frame 2 all zero (not orthonormal), as in one plan.
+    const t = b.node(76, 130 + 96 * 5, 1);
+    std.mem.writeInt(u32, b.buf[t + 120 ..][0..4], 5, .little);
+    for ([_]f64{ 1, 0, 0, 0, 1, 0, 0, 0, 1, 3.637978807091713e-12, 0, -100 }, 0..) |v, j| b.f(t + 130 + 8 * j, v);
+    for ([_]f64{ 0, 0, 1, 0, 1, 0, -1, 0, 0, -14696.166297264315, -29312.288008102867, -8024.038734444002 }, 0..) |v, j| b.f(t + 130 + 96 * 4 + 8 * j, v);
+    const fx = paintFixture(&b, 2339, 1653);
+    const o = fx.off;
+    b.buf[o + frame_flag_at] = 0x80;
+    std.mem.writeInt(u16, b.buf[o + frame_index_at ..][0..2], 4, .little);
+    // The td14 of that plan in frame 4. Its own matrix is a mirror.
+    for ([_]f64{ 12815.656213957005, -14696.166297264315, -45964.53903274519, -14696.166297264315 }, 0..) |v, j| b.f(o + 104 + 8 * j, v);
+    b.f(o + 148, 1);
+    b.f(o + 164, 1);
+    b.f(o + 204, 1);
+    b.f(o + 212, 30652.934961126026);
+    b.f(o + 220, -16652.251024642323);
+    b.f(o + 236, 58780.1952467022);
+    b.f(o + 244, 41540.68522565145);
+    try testing.expectEqual(Category.plane_frame, decodeAt(b.s(), o, .{}).refused.category);
+    const tol = 1e-9;
+    // The Vectorworks IMAGE: insertion (-1469.616629726432, -4596.453903274519) at k 0.1, the
+    // row vector along +y and a zero column vector.
+    const m = decodeAt(b.s(), o, .{ .plane_table = t }).image;
+    const ins = m.place.toWorld(0, -m.place.height);
+    try testing.expectApproxEqAbs(@as(f64, -14696.16629726432), ins[0], tol * 1e4);
+    try testing.expectApproxEqAbs(@as(f64, -45964.53903274519), ins[1], tol * 1e4);
+    try testing.expectEqualSlices(f64, &.{ 0, 1 }, m.place.rot[0..2]);
+    try testing.expectEqualSlices(f64, &.{ 0, 0 }, m.place.rot[3..5]);
+    try testing.expect(!m.cropped);
+    // Frame 0 holds a mirror in the plan: refused. The plan scan in frame 0 decodes.
+    std.mem.writeInt(u16, b.buf[o + frame_index_at ..][0..2], 0, .little);
+    try testing.expectEqual(Category.image_orientation_unverified, decodeAt(b.s(), o, .{ .plane_table = t }).refused.category);
+    for ([_]f64{ 22033.35171907574, -17528.649925915, -25965.55672415987, 16413.2887509177 }, 0..) |v, j| b.f(o + 104 + 8 * j, v);
+    b.f(o + 164, -1);
+    b.f(o + 212, -17528.649925915004);
+    b.f(o + 220, -25965.55672415987);
+    b.f(o + 236, 47998.90844323561);
+    b.f(o + 244, 33941.9386768327);
+    const m0 = decodeAt(b.s(), o, .{ .plane_table = t }).image;
+    // The Vectorworks IMAGE: insertion (1641.32887509177, -2596.555672415987) at k 0.1.
+    const ins0 = m0.place.toWorld(0, -m0.place.height);
+    try testing.expectApproxEqAbs(@as(f64, 16413.2887509177), ins0[0], tol * 1e4);
+    try testing.expectApproxEqAbs(@as(f64, -25965.55672415987), ins0[1], tol * 1e4);
+    try testing.expectEqualSlices(f64, &.{ 0, 1, 0, -1, 0 }, m0.place.rot[0..5]);
+    try testing.expect(!m0.cropped);
+    // A frame that is not orthonormal and an index past the table refuse.
+    std.mem.writeInt(u16, b.buf[o + frame_index_at ..][0..2], 2, .little);
+    try testing.expectEqual(Category.plane_frame, decodeAt(b.s(), o, .{ .plane_table = t }).refused.category);
+    std.mem.writeInt(u16, b.buf[o + frame_index_at ..][0..2], 5, .little);
+    try testing.expectEqual(Category.plane_frame, decodeAt(b.s(), o, .{ .plane_table = t }).refused.category);
 }
 
 test "td14: placement Rᵀ(u, v) + o spans the header rect of a plan scan" {

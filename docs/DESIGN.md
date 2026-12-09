@@ -34,8 +34,8 @@ Each stage after the container reads the decoded stream by offset.
   before it and reports the fault.
 - **Format docs:** docs/format/container.md and docs/format/versions.md.
 
-`vwx-export decode --dump=<out>` writes the decoded stream to a file. Every offset in the stderr report and in
-docs/format is an offset into that stream.
+`vwx-export decode <file.vwx> --dump=<out>` writes the decoded stream to a file. Every offset in the stderr report
+and in docs/format is an offset into that stream.
 
 ## 2. The node tree (`src/node_tree.zig`)
 
@@ -77,7 +77,8 @@ docs/format is an offset into that stream.
   - `csg_curves.zig` for CSG faces of planes and cylinders;
   - `mesh.zig` for meshes (types 40 and 41);
   - `sab_mesh.zig` for the 3D faces of an XT body with `--vw-acis=0`, when its curved faces are not
-    B-surfaces (a CSG solid of planes and spheres).
+    B-surfaces (a CSG solid of planes and spheres), when the B-surface mesher refuses its B-surface faces, or
+    when it is a sweep whose curved face is a whole horn torus.
 - **Other node readers:**
   - `record_attrs.zig` reads record formats and records, which become ATTRIBs and dimension blocks;
   - `unsupported_nodes.zig` decodes node types that have no writer yet, so the report can say what they
@@ -115,7 +116,7 @@ docs/format is an offset into that stream.
   both are in `src/vwx_container.zig`. `solid` reports the solid owners: the command is `cmdSolid` in
   `src/placement.zig`, and its query and report are in `src/solid_inspect.zig`.
 - **DXF readers** (`src/dxf_read.zig`): `audit`, `diff` and `digests`. `tools/rosetta-check.sh` uses
-  `audit --ref` to score an export against Vectorworks' own, for each pair of the
+  `audit --ref=<ref.dxf>` to score an export against Vectorworks' own, for each pair of the
   [rosetta corpus](https://github.com/lkraider/vwx-rosetta) (small Vectorworks documents, each with Vectorworks'
   DXF export).
 

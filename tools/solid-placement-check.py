@@ -125,7 +125,7 @@ def shape(v, dims, what):
 
 def read_capture(path):
     try:
-        lines = open(path).read().split("\n")
+        lines = open(path, encoding="utf-8").read().split("\n")
     except OSError as e:
         raise Invalid("capture %s: %s" % (path, e))
     head, layers, rows, cols = {}, {}, [], None
@@ -258,7 +258,7 @@ class Baseline:
     def __init__(self, path):
         self.rows = []
         try:
-            text = open(path).read()
+            text = open(path, encoding="utf-8").read()
         except OSError as e:
             raise Invalid("baseline %s: %s" % (path, e))
         for n, line in enumerate(text.split("\n"), 1):

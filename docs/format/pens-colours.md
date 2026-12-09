@@ -159,7 +159,10 @@ pen colour the same way.
 
 The fill pattern is an i32 (node `+0x64`, class `+96`):
 - `0`: no fill;
-- `1`: a solid fill in the fill colour, the background fill colour at `+0x58`;
+- `1`: a solid fill in the fill colour, the background fill colour at `+0x58`. When that colour is black (257, or a
+  table colour of RGB `000000`) and the node has neither flag `0x40` nor `0x80`, the exporter fills it black as for
+  pattern 2 below: a box as a `SOLID`, a polygon as a `HATCH` and an arc as a pie `HATCH` (`ownFill`,
+  `blackForeground`);
 - `2`: a solid fill in the foreground fill colour, the u16 at `+0x56`. The 6 such nodes of the rosetta corpus, in
   plug-in objects, hold foreground 257 (black) and background 256 (white), and each reference fills them black: a box
   as a `SOLID` with no outline, a polygon as a `HATCH` under its outline, and an arc as a pie `HATCH` under the arc.
@@ -218,6 +221,12 @@ A polyline (type 21) whose `+0x2f` low nibble is 2 and whose `+0x1f` bit `0x01` 
 contour of the filled polyline before it in the stream (skipping type 76 records). It is not an
 object of its own: its outline cuts a hole in that fill.
 
+In a symbol definition the exporter writes the outline of each hole after its polyline's outline
+(`emitHoleOutlines`). A `WIPEOUT` has one boundary, so the mask of a white polyline with exactly one hole is
+written as 2 `WIPEOUT`s: the outline without the hole, cut by a vertical line at 0.50083 of the outline's box width,
+right part first (`emitHoleMask`, `hole_mask_cut`). The 0.50083 is a fit to the 3 polygons measured, not a derived
+rule. A polyline with more than one hole keeps one `WIPEOUT` over its whole outline.
+
 ## Masks (wipeouts)
 
 An object with a white fill hides what lies under it. The exporter writes such an object as a
@@ -230,13 +239,16 @@ and `planar.rrect.asym` mask a white circle and a white rounded rectangle. The e
 - the fill colour, resolved through flag `0x40` or class flag bit `0x80`, is 256 (white), or an index
   whose table RGB is `FFFFFF`;
 - the fill pattern (`+0x64`, or class `+96` under flag `0x80`) is not 0;
-- a line style test, kept from measurement against reference exports: the own line style at `+0x50`
-  must be 2 or a dash style, and so must the class's at `+90` when node flag `0x80` or class bit
-  `0x80` is set. Under a wall (type 68) the own line style may be 0. A text is masked by its text
-  frame with no line style test.
+- a line style test, kept from measurement against reference exports: the line style must be 2 or a
+  dash style. It is the own line style at `+0x50`, or the class's at `+90` when node flag `0x80` or
+  class bit `0x80` is set; the own line style is then not tested, in walls (type 68) and outside them.
+  A text is masked by its text frame with no line style test.
 
 A white solid fill (pattern 1) whose line style, resolved through flag `0x20`, is 0 makes a mask
 without an outline.
+
+A white fill whose pattern is a bitmap pattern, 3 to 71, is not masked: the exporter writes it as a solid `HATCH` of
+colour 255 under the outline, as the references do (`bitmapPattern`).
 
 ## Solid fills the exporter writes as hatches
 

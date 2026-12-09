@@ -338,5 +338,5 @@ def dxf(path, solids, blocks=(), inserts=(), missing=()):
             g(310, hx[k:k + 254])
     g(0, "ENDSEC")
     g(0, "EOF")
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write("".join(out))

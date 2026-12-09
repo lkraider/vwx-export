@@ -55,7 +55,6 @@ const Images = main.Images;
 const Io = main.Io;
 const LayerRule = main.LayerRule;
 const LayerUcs = main.LayerUcs;
-const MaskScope = main.MaskScope;
 const NODE_MAGIC = main.NODE_MAGIC;
 const Out = main.Out;
 const Pen = main.Pen;
@@ -91,6 +90,9 @@ const cross3 = main.cross3;
 const csgDirectory = main.csgDirectory;
 const csgResult = main.csgResult;
 const cubicSpline = main.cubicSpline;
+const bezierSpline = main.bezierSpline;
+const openCubicSpline = main.openCubicSpline;
+const polylineSpanSpline = main.polylineSpanSpline;
 const decodeBody = main.decodeBody;
 const definitionDraws3dOnly = main.definitionDraws3dOnly;
 const definitionOmits3dOnly = main.definitionOmits3dOnly;
@@ -99,6 +101,8 @@ const dot3 = main.dot3;
 const emitGradientHatch = main.emitGradientHatch;
 const emitHatch = main.emitHatch;
 const emitHatchHoles = main.emitHatchHoles;
+const emitHatchIn = main.emitHatchIn;
+const boxPlane = main.boxPlane;
 const emitSpline = main.emitSpline;
 const emitSplineKnots = main.emitSplineKnots;
 const emitWipeout = main.emitWipeout;
@@ -124,6 +128,7 @@ const grow3 = main.grow3;
 const growRec = main.growRec;
 const hasHoles = main.hasHoles;
 const hatchColour = main.hatchColour;
+const blackForeground = main.blackForeground;
 const hatchDefOf = main.hatchDefOf;
 const hatchLevel = main.hatchLevel;
 const hatchLevelCount = main.hatchLevelCount;
@@ -137,6 +142,8 @@ const hatch_def_node = main.hatch_def_node;
 const hexSha = main.hexSha;
 const holeContour = main.holeContour;
 const holeOutlines = main.holeOutlines;
+const OwnedPolygons = main.OwnedPolygons;
+const holeRing = main.holeRing;
 const instanceTarget = main.instanceTarget;
 const keepsPlan = main.keepsPlan;
 const len3 = main.len3;
@@ -191,7 +198,6 @@ const test_square = main.test_square;
 const text_styles = main.text_styles;
 const treeClassify = main.treeClassify;
 const treeDeinit = main.treeDeinit;
-const underWall = main.underWall;
 const unit3 = main.unit3;
 const unstroked = main.unstroked;
 const unsup_nodes = main.unsup_nodes;
@@ -1563,9 +1569,15 @@ const FitSurface = union(enum) {
     /// derivatives there.
     pub const Foot = struct { q: [3]f64, n: [3]f64, uv: [2]f64 = .{ 0, 0 }, su: [3]f64 = .{ 0, 0, 0 }, sv: [3]f64 = .{ 0, 0, 0 } };
 
-    /// The surface point nearest `p`, by Gauss-Newton steps in (u, v) clamped to the domain,
-    /// from `start` or else from `bsa.invert`. Null where the surface normal vanishes.
-    pub fn foot(fs: FitSurface, p: [3]f64, start: ?[2]f64) !?Foot {
+    /// How a foot on a spline treats the seam of a closed direction. `clamp` keeps the side
+    /// of `start`, as a curve in (u, v) needs. `cross` lets a step leave the domain at the seam
+    /// and come back at the other end, so a foot started on the seam reaches the side where
+    /// the point lies. An open direction is clamped either way.
+    pub const Seam = enum { clamp, cross };
+
+    /// The surface point nearest `p`, by Gauss-Newton steps in (u, v) from `start` or else from
+    /// `bsa.invert`, kept in the domain as `seam` says. Null where the surface normal vanishes.
+    pub fn foot(fs: FitSurface, p: [3]f64, start: ?[2]f64, seam: Seam) !?Foot {
         switch (fs) {
             .plane => |pl| return .{ .q = sub3(p, scale3(pl.n, dot3(sub3(p, pl.p), pl.n))), .n = pl.n },
             .cylinder => |cy| {
@@ -1604,7 +1616,14 @@ const FitSurface = union(enum) {
                     const iv = try bsa.invert(sp.bs, sp.place, p);
                     break :blk [2]f64{ iv.u, iv.v };
                 };
-                uv = .{ std.math.clamp(uv[0], r.u0, r.u1), std.math.clamp(uv[1], r.v0, r.v1) };
+                const stay = struct {
+                    fn domain(t: f64, lo: f64, hi: f64, wrap: bool) f64 {
+                        if (wrap and hi > lo and (t < lo or t > hi)) return lo + @mod(t - lo, hi - lo);
+                        return std.math.clamp(t, lo, hi);
+                    }
+                }.domain;
+                const wrap = [2]bool{ seam == .cross and sp.bs.closed_u, seam == .cross and sp.bs.closed_v };
+                uv = .{ stay(uv[0], r.u0, r.u1, wrap[0]), stay(uv[1], r.v0, r.v1, wrap[1]) };
                 var f: Foot = undefined;
                 for (0..40) |it| {
                     const dv = try sp.bs.derivs(uv[0], uv[1]);
@@ -1618,7 +1637,7 @@ const FitSurface = union(enum) {
                     if (!(det > 0)) return null;
                     const du = (dot3(f.su, e) * a22 - dot3(f.sv, e) * a12) / det;
                     const dw = (a11 * dot3(f.sv, e) - a12 * dot3(f.su, e)) / det;
-                    const next = [2]f64{ std.math.clamp(uv[0] + du, r.u0, r.u1), std.math.clamp(uv[1] + dw, r.v0, r.v1) };
+                    const next = [2]f64{ stay(uv[0] + du, r.u0, r.u1, wrap[0]), stay(uv[1] + dw, r.v0, r.v1, wrap[1]) };
                     if (next[0] == uv[0] and next[1] == uv[1]) break;
                     uv = next;
                 }
@@ -1631,8 +1650,8 @@ const FitSurface = union(enum) {
     }
 
     /// The distance from `p` to its foot, or null where the foot is undefined.
-    pub fn dist(fs: FitSurface, p: [3]f64, start: ?[2]f64) !?f64 {
-        const f = try fs.foot(p, start) orelse return null;
+    pub fn dist(fs: FitSurface, p: [3]f64, start: ?[2]f64, seam: Seam) !?f64 {
+        const f = try fs.foot(p, start, seam) orelse return null;
         return dist3(p, f.q);
     }
 };
@@ -1648,8 +1667,8 @@ fn fitMeet(s1: FitSurface, s2: FitSurface, x0: [3]f64, uv: ?[2][2]f64, tol: f64)
     var x = x0;
     var st: [2]?[2]f64 = if (uv) |q| .{ q[0], q[1] } else .{ null, null };
     for (0..30) |_| {
-        const f1 = try s1.foot(x, st[0]) orelse return null;
-        const f2 = try s2.foot(x, st[1]) orelse return null;
+        const f1 = try s1.foot(x, st[0], .cross) orelse return null;
+        const f2 = try s2.foot(x, st[1], .cross) orelse return null;
         st = .{ f1.uv, f2.uv };
         const c = dot3(f1.n, f2.n);
         const det = 1 - c * c;
@@ -1666,8 +1685,8 @@ fn fitMeet(s1: FitSurface, s2: FitSurface, x0: [3]f64, uv: ?[2][2]f64, tol: f64)
 /// The foot of `x` on `s1` as a point where `s1` and `s2` meet, with unit tangent along `d`, when
 /// it lies within `tol` of `s2`. For surfaces that meet too flat for `fitMeet`.
 fn touchMeet(s1: FitSurface, s2: FitSurface, x: [3]f64, uv: ?[2][2]f64, d: [3]f64, tol: f64) !?FitMeet {
-    const f1 = try s1.foot(x, if (uv) |q| q[0] else null) orelse return null;
-    const f2 = try s2.foot(f1.q, if (uv) |q| q[1] else null) orelse return null;
+    const f1 = try s1.foot(x, if (uv) |q| q[0] else null, .cross) orelse return null;
+    const f2 = try s2.foot(f1.q, if (uv) |q| q[1] else null, .cross) orelse return null;
     if (!(dist3(f1.q, f2.q) <= tol) or !(len3(d) > 0)) return null;
     return .{ .p = f1.q, .d = unit3(d), .uv = .{ f1.uv, f2.uv } };
 }
@@ -1686,7 +1705,7 @@ fn fitGap(h: Hermite, fs: []const FitSurface) !?f64 {
         var start: ?[2]f64 = null;
         for (0..h.p.items.len - 1) |i| for (0..fit_steps + 1) |j| {
             const q = h.at(i, @as(f64, @floatFromInt(j)) / fit_steps)[0];
-            const f = try sf.foot(q, start) orelse return null;
+            const f = try sf.foot(q, start, .cross) orelse return null;
             start = f.uv;
             g = @max(g, dist3(q, f.q));
         };
@@ -1762,8 +1781,8 @@ fn fitIntersection(a: Allocator, s1: FitSurface, s2: FitSurface, chart: []const 
     for (pts.items, 0..) |q, i| {
         const end = i == 0 or i == pts.items.len - 1;
         const m: FitMeet = if (end) blk: {
-            const f1 = try s1.foot(q, if (prev) |pv| pv[0] else null) orelse return .{ .declined = "fit_normal" };
-            const f2 = try s2.foot(q, if (prev) |pv| pv[1] else null) orelse return .{ .declined = "fit_normal" };
+            const f1 = try s1.foot(q, if (prev) |pv| pv[0] else null, .cross) orelse return .{ .declined = "fit_normal" };
+            const f2 = try s2.foot(q, if (prev) |pv| pv[1] else null, .cross) orelse return .{ .declined = "fit_normal" };
             off[@intFromBool(i != 0)] = .{ dist3(q, f1.q), dist3(q, f2.q) };
             const n = cross3(f1.n, f2.n);
             touch[@intFromBool(i != 0)] = !(len3(n) > 1.7e-4);
@@ -1800,7 +1819,7 @@ fn fitIntersection(a: Allocator, s1: FitSurface, s2: FitSurface, chart: []const 
                 var allow = tol;
                 if (i == 0) allow += off[0][w] * (1 - s);
                 if (i + 2 == n) allow += off[1][w] * s;
-                const d = try sf.dist(x, uvs.items[i][w]) orelse return .{ .declined = "fit_normal" };
+                const d = try sf.dist(x, uvs.items[i][w], .cross) orelse return .{ .declined = "fit_normal" };
                 if (d > allow) {
                     ok = false;
                     break :check;
@@ -1870,7 +1889,7 @@ fn fitPcurve(a: Allocator, fs: FitSurface, e: EdgeEval, t: [2]f64, tol: f64, see
     const Node = struct {
         pub fn at(sf: FitSurface, ev: EdgeEval, tt: f64, start: ?[2]f64, tl: f64) !?[2][3]f64 {
             const c = try ev.at(tt);
-            const f = try sf.foot(c[0], start) orelse return null;
+            const f = try sf.foot(c[0], start, .clamp) orelse return null;
             if (dist3(f.q, c[0]) > tl) return null;
             const a11 = dot3(f.su, f.su);
             const a12 = dot3(f.su, f.sv);
@@ -2514,7 +2533,7 @@ const XtRevolve = struct {
             k.* = a0 + da * @as(f64, @floatFromInt(j));
             ml.* = if (j == 0 or j == m) 3 else 2;
         }
-        return bsa.Surface.init(a, .{ .u_degree = 2, .v_degree = v_degree, .n_u = 2 * m + 1, .n_v = @intCast(nv), .vertex_dim = 4, .rational = true, .u_closed = a1 - a0 >= 2 * std.math.pi - 1e-9, .v_closed = rv.kind != .cone and s1 - s0 >= 2 * std.math.pi - 1e-9, .vertices = verts, .u_mult = mult, .v_mult = v_mult.items, .u_knots = knots, .v_knots = v_knots.items });
+        return bsa.Surface.init(a, .{ .u_degree = 2, .v_degree = v_degree, .n_u = 2 * m + 1, .n_v = @intCast(nv), .vertex_dim = 4, .rational = true, .u_closed = a1 - a0 >= 2 * std.math.pi - 1e-9, .v_closed = rv.kind != .cone and s1 - s0 >= 2 * std.math.pi - 1e-9 and !(rv.kind == .torus and @abs(rv.r + rv.b * @cos(s0)) <= 1e-9 * rv.b), .vertices = verts, .u_mult = mult, .v_mult = v_mult.items, .u_knots = knots, .v_knots = v_knots.items });
     }
 };
 
@@ -2828,8 +2847,10 @@ fn sabSplineFace(a: Allocator, bs: bsa.Surface, place: bsa.Place, k: f64) !union
 /// 22.5° and any other loop count it declines as `cylinder_whole`. With `whole` set, for loops
 /// of `xtRings` rings, the part is the whole cylinder from its x axis, or from the start of the
 /// first coedge of `loops[0]` with `turned` set, and its heights reach the control points of
-/// the ring curves.
-fn xtCylinderFace(a: Allocator, x: *const Xt, sn: Xt.Node, pk: bsa.Place, loops: []const SabBody.Loop, coedges: []const SabBody.Coedge, edges: []const SabBody.Bedge, evals: []const EdgeEval, whole: bool, turned: bool, seeds: *std.AutoHashMapUnmanaged(usize, f64)) !union(enum) { surface: bsa.Surface, declined: []const u8 } {
+/// the ring curves. A face of one `xtRings` ring, the coedge `ring`, and one loop of edges
+/// starts the whole cylinder at the start of `ring`, where `xtRingCylinder` put the angle of a
+/// vertex of the other loop.
+fn xtCylinderFace(a: Allocator, x: *const Xt, sn: Xt.Node, pk: bsa.Place, loops: []const SabBody.Loop, coedges: []const SabBody.Coedge, edges: []const SabBody.Bedge, evals: []const EdgeEval, whole: bool, turned: bool, ring: ?SabBody.Coedge, seeds: *std.AutoHashMapUnmanaged(usize, f64)) !union(enum) { surface: bsa.Surface, declined: []const u8 } {
     const p = try x.vecField(sn, xt_f.cylinder_pvec);
     const ax = unit3(try x.vecField(sn, xt_f.cylinder_axis));
     const xa = unit3(try x.vecField(sn, xt_f.cylinder_x_axis));
@@ -2859,7 +2880,7 @@ fn xtCylinderFace(a: Allocator, x: *const Xt, sn: Xt.Node, pk: bsa.Place, loops:
     };
     if (!(h1 > h0)) return .{ .declined = "cylinder_height" };
     const av = if (turned or (!whole and gap < std.math.pi / 8.0)) blk: {
-        const c = coedges[loops[0].first];
+        const c = ring orelse coedges[loops[0].first];
         const e = edges[c.edge];
         const d = sub3(scale3(add3((try evals[c.edge].at(if (c.reversed) e.t[1] else e.t[0]))[0], pk.offset), 1 / pk.scale), p);
         break :blk std.math.atan2(dot3(d, ya), dot3(d, xa));
@@ -3007,7 +3028,7 @@ fn xtCurvelessEdge(a: Allocator, x: *const Xt, f0: Xt.Node, pk: bsa.Place, pa: [
                 const uv = try e.pc.eval(std.math.clamp(e.t0 + e.sign * ht / e.k, e.pc.domain()[0], e.pc.domain()[1]));
                 break :blk .{ uv[0], uv[1] };
             } else null;
-            const f = try fs.foot(q, start) orelse return .{ .declined = "fin_foot" };
+            const f = try fs.foot(q, start, .clamp) orelse return .{ .declined = "fin_foot" };
             if (j % (fit_steps / 4) == 0) gap = @max(gap, dist3(q, f.q));
             fitol = @max(fitol, dist3(q, f.q));
         };
@@ -3027,7 +3048,8 @@ const XtRing = union(enum) {
 
 /// The ring edges of `faces` by XT edge. A ring edge has no vertex, and its fin is alone in its
 /// loop. Its closed face is a B_SURFACE closed in one direction, or a CYLINDER, CONE, SPHERE or
-/// TORUS whose two loops are both rings. `xtSeamEdge` joins the loops of that face along the seam at the low end of
+/// TORUS whose two loops are both rings, or a CYLINDER or CONE of one ring and one loop of
+/// edges. `xtSeamEdge` joins the loops of that face along the seam at the low end of
 /// the closed direction, so each ring gets a vertex where the seam meets it, appended to
 /// `points`.
 ///
@@ -3090,7 +3112,7 @@ fn xtRingsIn(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, order: []cons
         var got: [2]XtRing = undefined;
         const start = points.items.len;
         const why: ?[]const u8 = if (sn.t == xt_t.cylinder)
-            try xtRingCylinder(a, x, sn, pk, tol, fins.items, loops, reversed, points, &got, &rings)
+            try xtRingCylinder(a, x, sn, pk, tol, fins.items, loops, if (pole == null) other else null, reversed, points, &got, &rings)
         else if (rv) |q|
             try xtRingRevolve(a, x, q, sn, pk, tol, fins.items, loops, pole, other, reversed, points, &got, &rings)
         else
@@ -3473,13 +3495,23 @@ fn xtSpRing(a: Allocator, x: *const Xt, fin: Xt.Node, sn: Xt.Node, p: [3]f64, ax
 /// the cylinder's line at the angle of the start of a ring that an earlier CONE, SPHERE, TORUS
 /// or B_SURFACE face in `held` holds, else at angle 0. Fills `got` and returns null, or returns
 /// the reason the face's rings decline.
-fn xtRingCylinder(a: Allocator, x: *const Xt, sn: Xt.Node, pk: bsa.Place, tol: f64, fins: []const u32, loops: usize, reversed: bool, points: *std.ArrayList([3]f64), got: *[2]XtRing, held: *const std.AutoHashMapUnmanaged(u32, XtRing)) !?[]const u8 {
-    if (loops != 2 or fins.len != 2) return "ring_cylinder";
+///
+/// A face of one ring and one loop of edges, whose vertex `other` is given in export units,
+/// starts its ring at the angle of `other`, as a CONE face does in `xtRingRevolve`, so the seam
+/// runs from the ring to that vertex. `other` lies more than the tolerance above or below the
+/// ring's heights, and the face lies on its side of the ring.
+fn xtRingCylinder(a: Allocator, x: *const Xt, sn: Xt.Node, pk: bsa.Place, tol: f64, fins: []const u32, loops: usize, other: ?[3]f64, reversed: bool, points: *std.ArrayList([3]f64), got: *[2]XtRing, held: *const std.AutoHashMapUnmanaged(u32, XtRing)) !?[]const u8 {
+    const beside: ?[3]f64 = if (loops == 2 and fins.len == 1) if (other) |o| scale3(add3(o, pk.offset), 1 / pk.scale) else null else null;
+    if (loops != 2 or (fins.len != 2 and beside == null)) return "ring_cylinder";
     const p = try x.vecField(sn, xt_f.cylinder_pvec);
     const ax = unit3(try x.vecField(sn, xt_f.cylinder_axis));
     const x0 = unit3(try x.vecField(sn, xt_f.cylinder_x_axis));
     const r = try x.realField(sn, xt_f.cylinder_radius);
-    const xa = for (fins) |f0| {
+    const xa = if (beside) |o| blk: {
+        const d = sub3(o, p);
+        const a0 = std.math.atan2(dot3(d, cross3(ax, x0)), dot3(d, x0));
+        break :blk add3(scale3(x0, @cos(a0)), scale3(cross3(ax, x0), @sin(a0)));
+    } else for (fins) |f0| {
         const hr = held.get(try x.ptrField(x.get(f0, xt_t.fin).?, xt_f.fin_edge)) orelse continue;
         if (hr != .ring or (hr.ring.share != .revolve and hr.ring.share != .bsurface)) continue;
         const d = sub3(scale3(add3(hr.ring.q, pk.offset), 1 / pk.scale), p);
@@ -3533,15 +3565,24 @@ fn xtRingCylinder(a: Allocator, x: *const Xt, sn: Xt.Node, pk: bsa.Place, tol: f
         }
         cs[i] = c;
     }
-    if (!(span[0][1] + st < span[1][0] or span[1][1] + st < span[0][0])) return "ring_cylinder";
-    for (fins, cs, hs, qs, 0..) |f0, oc, h, q, i| {
+    // The height of the face's other loop, beyond the range of each ring.
+    var beyond: [2]f64 = undefined;
+    if (beside) |o| {
+        const ho = dot3(sub3(o, p), ax);
+        if (!(span[0][1] + st < ho or ho + st < span[0][0])) return "ring_cylinder";
+        beyond[0] = ho;
+    } else {
+        if (!(span[0][1] + st < span[1][0] or span[1][1] + st < span[0][0])) return "ring_cylinder";
+        beyond = .{ hs[1], hs[0] };
+    }
+    for (fins, cs[0..fins.len], hs[0..fins.len], qs[0..fins.len], 0..) |f0, oc, h, q, i| {
         const arc = if (oc) |c| xtConicArc(a, x, c, q, q, true, dot3(try x.vecField(c, xt_f.conic_normal), ax) < 0) else conicArc(a, add3(p, scale3(ax, h)), ax, xa, r, r, q, q, true);
         const bc = arc catch |err| {
             if (err == error.OutOfMemory) return err;
             return try std.fmt.allocPrint(a, "{s}_{s}", .{ if (oc == null or oc.?.t == xt_t.circle) "circle" else "ellipse", bsa.reason(err) });
         };
         try points.append(a, pk.apply(q));
-        got[i] = .{ .ring = .{ .edge = try xtRingEdge(a, bc, pk, points.items.len - 1), .ev = .{ .bcurve = .{ .c = bc, .place = pk, .neg = false } }, .fin = f0, .plus = (h < hs[1 - i]) != reversed, .share = .cylinder, .q = pk.apply(q), .ax = ax } };
+        got[i] = .{ .ring = .{ .edge = try xtRingEdge(a, bc, pk, points.items.len - 1), .ev = .{ .bcurve = .{ .c = bc, .place = pk, .neg = false } }, .fin = f0, .plus = (h < beyond[i]) != reversed, .share = .cylinder, .q = pk.apply(q), .ax = ax } };
     }
     return null;
 }
@@ -4017,6 +4058,7 @@ fn xtCrossedShells(x: *const Xt) !bool {
 /// With `lumps`, each face gets its own edges and vertices and its coedges pair only within the
 /// face, as Vectorworks writes a body whose fins pair across shells: one lump per face.
 fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []const Xt.Node, sheet: bool, lumps: bool) !XtSabRead {
+    var any_horn = false;
     const tol = curved_tol * k;
     const pk = bsa.Place{ .scale = place.scale * k, .offset = scale3(place.offset, k) };
     var points: std.ArrayList([3]f64) = .empty;
@@ -4037,6 +4079,7 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
     var seeds: std.AutoHashMapUnmanaged(usize, f64) = .empty;
     var surfaces: std.ArrayList(?bsa.Surface) = .empty;
     var seams: std.ArrayList(XtSeam) = .empty;
+    var tori: std.ArrayList(XtTorus) = .empty;
     // The XT vertex of each pole loop of the current face.
     var poles: std.ArrayList(u32) = .empty;
     const rings = try xtRings(a, x, place, k, faces, &points);
@@ -4098,9 +4141,13 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
         // So does a whole horn TORUS, its major radius equal to its minor: its profile circle
         // runs from the point where it touches the axis around and back, a seam whose two
         // ends are that one point.
-        const horn = if (li == 0) if (try XtRevolve.of(x, sn)) |q| q.kind == .torus and @abs(q.r - q.b) <= 1e-9 * q.b else false else false;
+        // A whole ring TORUS, its major radius above its minor, has no seam and no pole: it is
+        // cut along the two boundary curves of its net, which meet at one vertex.
+        const rev0 = if (li == 0) try XtRevolve.of(x, sn) else null;
+        const horn = if (rev0) |q| q.kind == .torus and @abs(q.r - q.b) <= 1e-9 * q.b else false;
+        const ring_torus = if (rev0) |q| q.kind == .torus and q.r - q.b > 1e-9 * q.b else false;
         const loopless_sphere = li == 0 and (sn.t == xt_t.sphere or horn);
-        if (li == 0 and !loopless_sphere) return .{ .declined = "face_loop" };
+        if (li == 0 and !loopless_sphere and !ring_torus) return .{ .declined = "face_loop" };
         while (li != 0) {
             if (loops.items.len - f.loops[0] > 4096) return error.XtBad;
             const lp = x.get(li, xt_t.loop) orelse return error.XtBad;
@@ -4325,7 +4372,12 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
                 const r = rings.get(try x.ptrField(fin, xt_f.fin_edge)).?;
                 if (r == .ring and (r.ring.share == .revolve or r.ring.share == .bsurface) and x.get(r.ring.fin, xt_t.fin).?.off.ptr != fin.off.ptr) break true;
             } else false;
-            const bs = switch (try xtCylinderFace(a, x, sn, pk, loops.items[f.loops[0]..], coedges.items, edges.items, evals.items, whole, turned, &seeds)) {
+            const ring: ?SabBody.Coedge = if (!whole and f.loops[1] - f.loops[0] == 2) for (loops.items[f.loops[0]..f.loops[1]]) |lp| {
+                if (lp.end - lp.first != 1) continue;
+                const r = rings.get(try x.ptrField(coedge_fin.items[lp.first], xt_f.fin_edge)) orelse continue;
+                if (r == .ring) break coedges.items[lp.first];
+            } else null else null;
+            const bs = switch (try xtCylinderFace(a, x, sn, pk, loops.items[f.loops[0]..], coedges.items, edges.items, evals.items, whole, turned, ring, &seeds)) {
                 .surface => |q| q,
                 .declined => |d| return .{ .declined = d },
             };
@@ -4359,6 +4411,7 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
                 sphere_pole = points.items.len - 1;
             }
             if (loopless_sphere and horn) {
+                any_horn = true;
                 try points.append(a, pk.apply(rv.p));
                 sphere_ends = .{ points.items.len - 1, points.items.len - 1 };
             } else if (loopless_sphere) {
@@ -4376,7 +4429,7 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
                 var q = try rv.patch(a, 0, 2 * std.math.pi, -std.math.pi, std.math.pi);
                 q.closed_v = false;
                 break :hb q;
-            } else if (loopless_sphere) try rv.patch(a, 0, 2 * std.math.pi, -std.math.pi / 2.0, std.math.pi / 2.0) else switch (try xtRevolveFace(a, rv, pk, tol, loops.items[f.loops[0]..], coedges.items, edges.items, evals.items, end_gaps.items, if (whole) f.reversed else null, pole, ring)) {
+            } else if (loopless_sphere) try rv.patch(a, 0, 2 * std.math.pi, -std.math.pi / 2.0, std.math.pi / 2.0) else if (ring_torus) try rv.patch(a, 0, 2 * std.math.pi, -std.math.pi, std.math.pi) else switch (try xtRevolveFace(a, rv, pk, tol, loops.items[f.loops[0]..], coedges.items, edges.items, evals.items, end_gaps.items, if (whole) f.reversed else null, pole, ring)) {
                 .surface => |q| q,
                 .declined => |d| return .{ .declined = d },
             };
@@ -4391,7 +4444,29 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
         // with no seam. A loop of one ring coedge wraps the surface, and so does a SPHERE loop
         // about the axis.
         const patch = f.loops[1] - f.loops[0] == 1 and loops.items[f.loops[0]].end - loops.items[f.loops[0]].first > 1 and !wraps;
-        if (surfaces.items[fi] != null and (surfaces.items[fi].?.closed_u or surfaces.items[fi].?.closed_v) and !patch) {
+        if (ring_torus) {
+            const bs = surfaces.items[fi].?;
+            if (!bs.closed_u or !bs.closed_v) return .{ .declined = "closed_mismatch" };
+            const h0 = bs.h[0];
+            try points.append(a, pk.apply(.{ h0[0] / h0[3], h0[1] / h0[3], h0[2] / h0[3] }));
+            const vi = points.items.len - 1;
+            var tor: XtTorus = .{ .face = fi, .edges = undefined };
+            for (&tor.edges, [2]bool{ true, false }) |*te, along_u| {
+                const c = try netCurve(a, bs, along_u);
+                const cps = try a.alloc([3]f64, c.h.len);
+                const ws = try a.alloc(f64, c.h.len);
+                for (cps, ws, c.h) |*q, *w, hq| {
+                    q.* = pk.apply(.{ hq[0] / hq[3], hq[1] / hq[3], hq[2] / hq[3] });
+                    w.* = hq[3];
+                }
+                te.* = edges.items.len;
+                try edges.append(a, .{ .v = .{ vi, vi }, .t = c.domain(), .coedge = 0, .curve = .{ .spline = .{ .degree = c.basis.degree, .knots = c.basis.u, .points = cps, .weights = ws, .face = fi, .closed = true } } });
+                try evals.append(a, .{ .bcurve = .{ .c = c, .place = pk, .neg = false } });
+                try gaps.append(a, 0);
+                try end_gaps.append(a, 0);
+            }
+            try tori.append(a, tor);
+        } else if (surfaces.items[fi] != null and (surfaces.items[fi].?.closed_u or surfaces.items[fi].?.closed_v) and !patch) {
             // writeSabBody needs an edge at every point, so a pole is a point only on a pole seam.
             var pole_pts: [2]usize = undefined;
             const np: usize = if (f.loops[0] == f.loops[1] and (poles.items.len == 2 or sphere_ends != null)) 2 else if (f.loops[1] - f.loops[0] == 1 and (poles.items.len == 1 or sphere_pole != null)) 1 else 0;
@@ -4480,7 +4555,7 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
             }
         }
     }
-    if (seams.items.len == 0) return .{ .body = .{ .faces = out_faces.items, .loops = loops.items, .coedges = coedges.items, .edges = edges.items, .points = points.items } };
+    if (seams.items.len == 0 and tori.items.len == 0) return .{ .body = .{ .faces = out_faces.items, .loops = loops.items, .coedges = coedges.items, .edges = edges.items, .points = points.items, .horn = any_horn } };
 
     // Each closed face gets one loop, as the rosetta loft nurbs.loft.closed has it: its first
     // loop from the seam's start vertex, the seam, its second loop from the seam's end vertex
@@ -4490,10 +4565,37 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
     const map = try a.alloc(usize, coedges.items.len);
     var seam_up: std.ArrayList(usize) = .empty;
     var next_seam: usize = 0;
+    var next_torus: usize = 0;
+    var torus_first: std.ArrayList(usize) = .empty;
     for (out_faces.items, 0..) |*f, fi| {
         const l0 = nl.items.len;
         const sm: ?XtSeam = if (next_seam < seams.items.len and seams.items[next_seam].face == fi) seams.items[next_seam] else null;
         if (sm != null) next_seam += 1;
+        if (next_torus < tori.items.len and tori.items[next_torus].face == fi) {
+            // One loop around the (u, v) rectangle: the u boundary curve at v low, the v boundary
+            // curve at u high, then both back at the other ends. It runs counter-clockwise in
+            // (u, v), clockwise on a reversed face.
+            const tor = tori.items[next_torus];
+            next_torus += 1;
+            const sf = f.surface.spline.sf;
+            const u = [2]f64{ sf.knots[0][0], sf.knots[0][sf.knots[0].len - 1] };
+            const v = [2]f64{ sf.knots[1][0], sf.knots[1][sf.knots[1].len - 1] };
+            const li = nl.items.len;
+            const first = nc.items.len;
+            // Each side: the edge, the pcurve along the edge, and whether the loop runs against it.
+            const sides = [4]struct { e: usize, l: [2][2]f64, rev: bool }{
+                .{ .e = tor.edges[0], .l = .{ .{ u[0], v[0] }, .{ u[1], v[0] } }, .rev = false },
+                .{ .e = tor.edges[1], .l = .{ .{ u[1], v[0] }, .{ u[1], v[1] } }, .rev = false },
+                .{ .e = tor.edges[0], .l = .{ .{ u[0], v[1] }, .{ u[1], v[1] } }, .rev = true },
+                .{ .e = tor.edges[1], .l = .{ .{ u[0], v[0] }, .{ u[0], v[1] } }, .rev = true },
+            };
+            for (0..4) |m| {
+                const sd = sides[if (f.reversed) 3 - m else m];
+                try nc.append(a, .{ .partner = null, .edge = sd.e, .reversed = sd.rev != f.reversed, .loop = li, .pcurve = .{ .line = sd.l } });
+            }
+            try nl.append(a, .{ .face = fi, .first = first, .end = nc.items.len });
+            try torus_first.append(a, first);
+        }
         if (sm != null and sm.?.poles) {
             // The loop runs counter-clockwise in (u, v), clockwise on a reversed face: up the
             // seam at one end of the closed direction and back down at the other.
@@ -4615,6 +4717,12 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
     for (edges.items) |*e| if (e.coedge < map.len) {
         e.coedge = map[e.coedge];
     };
+    // A torus loop's coedges m and m + 2 lie on one edge.
+    for (torus_first.items) |first| for (0..4) |m| {
+        nc.items[first + m].partner = first + (m + 2) % 4;
+        const e = &edges.items[nc.items[first + m].edge];
+        if (!nc.items[first + m].reversed) e.coedge = first + m;
+    };
     for (seam_up.items, seams.items) |up, q| {
         const down = for (nc.items[up + 1 ..], up + 1..) |c, ci| {
             if (c.edge == q.edge) break ci;
@@ -4623,7 +4731,7 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
         nc.items[down].partner = up;
         edges.items[q.edge].coedge = up;
     }
-    return .{ .body = .{ .faces = out_faces.items, .loops = nl.items, .coedges = nc.items, .edges = edges.items, .points = points.items } };
+    return .{ .body = .{ .faces = out_faces.items, .loops = nl.items, .coedges = nc.items, .edges = edges.items, .points = points.items, .horn = any_horn } };
 }
 
 /// A seam of a closed face: the face, its two loops, the coedge of each loop that
@@ -4631,6 +4739,18 @@ fn readXtShell(a: Allocator, x: *const Xt, place: bsa.Place, k: f64, faces: []co
 /// A face of no loops and two poles has a seam from pole to pole, and `poles` set. A face of
 /// one loop and one pole has a seam from the loop to the pole, and `cap` set.
 const XtSeam = struct { face: usize, loops: [2]usize, first: [2]usize, edge: usize, poles: bool = false, cap: bool = false };
+
+/// A whole ring TORUS face and its two seam edges: the u boundary curve of its net, then the v one.
+const XtTorus = struct { face: usize, edges: [2]usize };
+
+/// The boundary curve of the net of `bs` at the low end of v when `along_u` is set, else at
+/// the low end of u.
+fn netCurve(a: Allocator, bs: bsa.Surface, along_u: bool) !bsa.Curve {
+    const basis = if (along_u) bs.bu else bs.bv;
+    const h = try a.alloc([4]f64, basis.n);
+    for (h, 0..) |*q, m| q.* = bs.h[if (along_u) m * bs.bv.n else m];
+    return .{ .basis = basis, .h = h, .rational = bs.rational, .space = 3 };
+}
 
 /// The (u, v) at the start of coedge `c`, or at its end when `end` is set, from its pcurve.
 pub fn pcurveEnd(c: SabBody.Coedge, end: bool) ?[2]f64 {
@@ -5675,11 +5795,20 @@ pub fn emitPolyline(
 /// A DXF z coordinate. Zero prints as `0.0`.
 pub const Z = struct {
     v: f64,
+    /// The extrusion of an entity in the OCS of a tilted plane (`writer2d.boxPlane`), or null
+    /// for (0, 0, 1).
+    n: ?[3]f64 = null,
     pub fn format(z: Z, w: *std.Io.Writer) std.Io.Writer.Error!void {
         if (z.v == 0) return w.writeAll("0.0");
         try w.print("{d:.6}", .{z.v});
     }
 };
+
+/// Groups 210, 220 and 230: the extrusion `n`.
+pub fn writeExtrusion(w: anytype, n: [3]f64) !void {
+    if (n[0] == 0 and n[1] == 0 and n[2] == 1) return w.writeAll("210\n0.0\n220\n0.0\n230\n1.0\n");
+    try w.print("210\n{d:.15}\n220\n{d:.15}\n230\n{d:.15}\n", .{ n[0], n[1], n[2] });
+}
 
 /// Group 70 bit 128 of a polyline: the linetype pattern runs on through the vertices.
 pub const linetype_gen: u8 = 128;
@@ -5703,6 +5832,7 @@ pub fn writePolyline(
     try w.print("0\nPOLYLINE\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n", .{ ph, owner, layer });
     try writeStyle(w, lw, pen, match);
     try w.print("100\nAcDb2dPolyline\n66\n1\n70\n{d}\n10\n0.0\n20\n0.0\n30\n{f}\n40\n0.0\n41\n0.0\n", .{ flags, z });
+    if (z.n) |n| try writeExtrusion(w, n);
     for (pts) |p| {
         try w.print("0\nVERTEX\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n", .{ gen.take(), ph, layer });
         try writeStyle(w, lw, pen, match);
@@ -5963,7 +6093,7 @@ pub fn writeBlocksStart(w: anytype, blk: u32, eblk: u32) !void {
 
 /// The OBJECTS section, reduced to the root dictionary and the dictionaries it
 /// owns. The R2000+ readers expect this section to exist.
-pub fn writeObjects(w: anytype, masks: bool, images: ?*const Images, bbox: [4]f64, have_geom: bool) !void {
+pub fn writeObjects(w: anytype, masks: bool, images: ?*const Images, bbox: [4]f64, have_geom: bool, paper_layout: []const u8) !void {
     try w.writeAll("0\nSECTION\n2\nOBJECTS\n");
     try w.print("0\nDICTIONARY\n5\n{X}\n330\n0\n100\nAcDbDictionary\n281\n1\n3\nACAD_GROUP\n350\n{X}\n", .{ H_ROOT, H_GROUP });
     if (images != null) try w.print("3\nACAD_IMAGE_DICT\n350\n{X}\n3\nACAD_IMAGE_VARS\n350\n{X}\n", .{ H_IMAGE_DICT, H_IMAGE_VARS });
@@ -5972,7 +6102,7 @@ pub fn writeObjects(w: anytype, masks: bool, images: ?*const Images, bbox: [4]f6
         H_WIPEOUT_VARS, H_VAR_DICT,
     });
     try w.print("0\nDICTIONARY\n5\n{X}\n330\n{X}\n100\nAcDbDictionary\n281\n1\n", .{ H_GROUP, H_ROOT });
-    try writeLayouts(w, bbox, have_geom);
+    try writeLayouts(w, bbox, have_geom, paper_layout);
     // LAYER group 390 points at `Normal`. The reference DWG has the same dictionary and
     // placeholder. The ODA converter creates them when 390 is 0.
     try w.print("0\nACDBDICTIONARYWDFLT\n5\n{X}\n102\n{{ACAD_REACTORS\n330\n{X}\n102\n}}\n330\n{X}\n" ++
@@ -5996,7 +6126,8 @@ pub fn writeObjects(w: anytype, masks: bool, images: ?*const Images, bbox: [4]f6
     try w.writeAll("0\nENDSEC\n");
 }
 
-/// The `Model` and `Layout1` layouts and their dictionary, with the fields of the
+/// The `Model` and paper (`Layout1` or the active sheet layer's name) layouts and their
+/// dictionary, with the fields of the
 /// reference's two records. The reference's plot settings name no device, so the
 /// paper size is the only print setting carried. `Layout1` is empty in the reference,
 /// and its extents are the `(1e20, -1e20)` placeholder that AutoCAD uses for a layout
@@ -6006,10 +6137,15 @@ pub fn writeObjects(w: anytype, masks: bool, images: ?*const Images, bbox: [4]f6
 /// `14`/`24` its lower corner and `15`/`25` its upper. They are the same rectangle the
 /// header holds, taken after block contents are folded in, so a viewer that zooms to the
 /// layout's extents and one that uses `$EXTMIN`/`$EXTMAX` land in the same place.
-fn writeLayouts(w: anytype, bbox: [4]f64, have_geom: bool) !void {
+fn writeLayouts(w: anytype, bbox: [4]f64, have_geom: bool, paper_layout: []const u8) !void {
+    const paper_first = std.ascii.orderIgnoreCase(paper_layout, "Model") == .lt;
+    const first_name = if (paper_first) paper_layout else "Model";
+    const first_h = if (paper_first) H_LAYOUT_PAPER else H_LAYOUT_MODEL;
+    const second_name = if (paper_first) "Model" else paper_layout;
+    const second_h = if (paper_first) H_LAYOUT_MODEL else H_LAYOUT_PAPER;
     try w.print("0\nDICTIONARY\n5\n{X}\n102\n{{ACAD_REACTORS\n330\n{X}\n102\n}}\n330\n{X}\n" ++
-        "100\nAcDbDictionary\n281\n1\n3\nLayout1\n350\n{X}\n3\nModel\n350\n{X}\n", .{
-        H_LAYOUT_DICT, H_ROOT, H_ROOT, H_LAYOUT_PAPER, H_LAYOUT_MODEL,
+        "100\nAcDbDictionary\n281\n1\n3\n{s}\n350\n{X}\n3\n{s}\n350\n{X}\n", .{
+        H_LAYOUT_DICT, H_ROOT, H_ROOT, first_name, first_h, second_name, second_h,
     });
     const layouts = [_]struct {
         h: u32,
@@ -6025,7 +6161,7 @@ fn writeLayouts(w: anytype, bbox: [4]f64, have_geom: bool) !void {
     }{
         .{
             .h = H_LAYOUT_PAPER,
-            .name = "Layout1",
+            .name = paper_layout,
             .paper = "ISO_A4_(210.00_x_297.00_MM)",
             .margins = "40\n7.5\n41\n20.0\n42\n7.5\n43\n20.0\n",
             .size = "44\n210.0\n45\n297.0\n",
@@ -7034,6 +7170,12 @@ fn framePlacement(p: Placement, f: [12]f64) Placement {
 /// and a long parameter list at each level is where mistakes hide.
 pub const DefWalk = struct {
     stream: []const u8,
+    /// The z of the 2D in a group block on a design layer in `--match-vectorworks` (`groupLayerZ`),
+    /// in drawing units; 0 elsewhere.
+    plan_z: f64 = 0,
+    /// The export's `Complete`, which writes the IMAGE of a td14 in a plug-in block
+    /// (`emitPluginDefinition`). Null in a test walk.
+    cx: ?*main.Complete = null,
     /// Class ref to class record offset, for `nodeLineweight`.
     class_record: *const std.AutoHashMap(u16, usize),
     /// Nodes whose line weight comes from a class with no record. See `nodeLineweight`.
@@ -7163,26 +7305,146 @@ pub const DefWalk = struct {
 /// Writes the `WIPEOUT` that the reference writes inside a block for a node `maskOutline`
 /// accepts, just before the node's own entity, on layer 0 like the rest of the body.
 pub fn emitBlockMask(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32, colours: ?ColourTable) !usize {
-    return emitMask(w, ctx, e, if (underWall(ctx.tree, e.off)) .wall else .block, owner, colours);
+    return emitMask(w, ctx, e, owner, colours);
 }
 
-pub fn emitMask(w: anytype, ctx: *const DefWalk, e: Edge, where: MaskScope, owner: u32, colours: ?ColourTable) !usize {
+pub fn emitMask(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32, colours: ?ColourTable) !usize {
     if (!ctx.fills) return 0;
-    const q = maskOutline(ctx.stream, e, ctx.k, ctx.class_record, where, colours, ctx.mask_points) orelse return 0;
-    if (!try emitNodeWipeout(w, ctx.stream, e, "0", nodeLineweight(ctx.stream, e, ctx.class_record), q, .{ .v = 0 }, ctx.gen, owner)) return 0;
+    const q = maskOutline(ctx.stream, e, ctx.k, ctx.class_record, colours, ctx.mask_points) orelse return 0;
+    if (try emitHoleMask(w, ctx, e, q, owner)) |n| {
+        for (q) |p| try growRec(ctx.bbox, ctx.ext, p.x, p.y);
+        ctx.masked.* += n;
+        return n;
+    }
+    if (!try emitNodeWipeout(w, ctx.stream, e, "0", nodeLineweight(ctx.stream, e, ctx.class_record), q, .{ .v = ctx.plan_z }, ctx.gen, owner)) return 0;
     for (q) |p| try growRec(ctx.bbox, ctx.ext, p.x, p.y);
     ctx.masked.* += 1;
     return 1;
+}
+
+/// The share of its box width at which the reference cuts the mask of a polygon with one hole:
+/// 0.500825 on two rounded rectangles and 0.500834 on a chair outline whose hole has a vertex at
+/// its middle, in one document. A fit to those 3 cases, not a derived rule.
+pub const hole_mask_cut: f64 = 0.50083;
+
+/// The mask of the td 21 `e`, with the outline `q` that `maskOutline` read, when `e` owns exactly
+/// one hole (`OwnedPolygons`): two `WIPEOUT`s, the right and then the left part of the outline
+/// without the hole, split by the vertical line at `hole_mask_cut` of the outline's box width.
+/// A `WIPEOUT` has one boundary, and the reference writes these 2 for each of the 3 such
+/// polygons measured. Null when `e` owns no hole or more than one, when `holeRing` reads no
+/// outline of the hole, or when the line does not cross the outline and the hole twice each,
+/// with the hole's crossings between the outline's; the caller then writes one `WIPEOUT` over
+/// the whole outline. Those cases are not measured.
+fn emitHoleMask(w: anytype, ctx: *const DefWalk, e: Edge, q: []const Pt, owner: u32) !?usize {
+    var it = OwnedPolygons.init(ctx.stream, e);
+    const h = it.next() orelse return null;
+    if (it.next() != null) return null;
+    const buf = try ctx.gpa.alloc(Pt, ctx.mask_points.len);
+    defer ctx.gpa.free(buf);
+    const hole = holeRing(ctx.stream, h, ctx.k, buf) orelse return null;
+    var lo = q[0].x;
+    var hi = q[0].x;
+    for (q) |p| {
+        lo = @min(lo, p.x);
+        hi = @max(hi, p.x);
+    }
+    const c = lo + hole_mask_cut * (hi - lo);
+    const right = (try holeHalf(ctx.gpa, q, hole, c, true)) orelse return null;
+    defer ctx.gpa.free(right);
+    const left = (try holeHalf(ctx.gpa, q, hole, c, false)) orelse return null;
+    defer ctx.gpa.free(left);
+    const lw = nodeLineweight(ctx.stream, e, ctx.class_record);
+    var n: usize = 0;
+    for ([2][]const Pt{ right, left }) |r| {
+        if (try emitNodeWipeout(w, ctx.stream, e, "0", lw, r, .{ .v = ctx.plan_z }, ctx.gen, owner)) n += 1;
+    }
+    return n;
+}
+
+/// The closed outline of the part of the region inside `outer` and outside `hole` on the right
+/// (`right`) or the left of the vertical line at `x = c`: `outer`'s side from its upper to its
+/// lower crossing, then `hole`'s side from its lower crossing back up, closed. Both rings repeat
+/// their first point last. Null unless each ring crosses the line exactly twice and the hole's
+/// crossings lie between the outer ones. The caller owns the result.
+pub fn holeHalf(gpa: Allocator, outer: []const Pt, hole: []const Pt, c: f64, right: bool) !?[]Pt {
+    var o = (try sideChain(gpa, outer, c, right)) orelse return null;
+    defer o.deinit(gpa);
+    var i = (try sideChain(gpa, hole, c, right)) orelse return null;
+    defer i.deinit(gpa);
+    if (!(i.items[0].y < o.items[0].y and i.items[i.items.len - 1].y > o.items[o.items.len - 1].y)) return null;
+    const r = try gpa.alloc(Pt, o.items.len + i.items.len + 1);
+    @memcpy(r[0..o.items.len], o.items);
+    for (i.items, 0..) |p, j| r[r.len - 2 - j] = p;
+    r[r.len - 1] = o.items[0];
+    return r;
+}
+
+/// The points of the closed ring `q` (first point repeated last) on the right (`right`) or the
+/// left of the line `x = c`, from the upper crossing to the lower one, both crossings included,
+/// with no bulge. A point on the line counts as left. Null unless `q` crosses the line exactly
+/// twice.
+fn sideChain(gpa: Allocator, q: []const Pt, c: f64, right: bool) !?std.ArrayList(Pt) {
+    const m = if (q.len > 1 and q[0].x == q[q.len - 1].x and q[0].y == q[q.len - 1].y) q.len - 1 else q.len;
+    if (m < 3) return null;
+    var cut: [2]usize = undefined;
+    var nc: usize = 0;
+    for (0..m) |j| {
+        if ((q[j].x > c) != (q[(j + 1) % m].x > c)) {
+            if (nc == 2) return null;
+            cut[nc] = j;
+            nc += 1;
+        }
+    }
+    if (nc != 2) return null;
+    const p0 = lineCross(q[cut[0]], q[(cut[0] + 1) % m], c);
+    const p1 = lineCross(q[cut[1]], q[(cut[1] + 1) % m], c);
+    var r = std.ArrayList(Pt).empty;
+    errdefer r.deinit(gpa);
+    if ((q[(cut[0] + 1) % m].x > c) == right) {
+        try r.append(gpa, p0);
+        for (cut[0] + 1..cut[1] + 1) |j| try r.append(gpa, .{ .x = q[j].x, .y = q[j].y });
+        try r.append(gpa, p1);
+    } else {
+        try r.append(gpa, p1);
+        for (cut[1] + 1..m + cut[0] + 1) |j| try r.append(gpa, .{ .x = q[j % m].x, .y = q[j % m].y });
+        try r.append(gpa, p0);
+    }
+    if (r.items[0].y < r.items[r.items.len - 1].y) std.mem.reverse(Pt, r.items);
+    return r;
+}
+
+/// The point where the segment from `a` to `b` meets the vertical line `x = c`.
+fn lineCross(a: Pt, b: Pt, c: f64) Pt {
+    return .{ .x = c, .y = a.y + (c - a.x) / (b.x - a.x) * (b.y - a.y) };
+}
+
+/// The gradient fill of `e` in a block: its fill names a td 120 gradient, and the gradient's
+/// first two colours, its td 121 axis and the node's outline (in `ctx.mask_points`) all read.
+/// Null otherwise, and the node keeps the fills it has without a gradient.
+pub fn blockGradient(ctx: *const DefWalk, e: Edge) ?struct { colours: [2]u24, axis: [2]Pt, q: []Pt } {
+    const g = fillResource(ctx.stream, ctx.tree, e.off, ctx.class_record, gradient_node) orelse return null;
+    const colours = gradientColours(ctx.stream, g) orelse return null;
+    const axis = gradientAxis(ctx.stream, e, ctx.k) orelse return null;
+    const q = fillOutline(ctx.stream, e, ctx.k, ctx.mask_points) orelse return null;
+    return .{ .colours = colours, .axis = axis, .q = q };
 }
 
 /// Writes the solid `HATCH` that the reference writes inside a block for a node that
 /// `hatchOutline` accepts, just before the node's own entity, on layer 0. The
 /// reference writes such fills over boxes and polygons in group blocks: 74 in one document's
 /// reference, in three groups of 7, 64 and 3. Its 75th block fill, over a tree canopy, has an outline that is a td 21 node of cubic vertices (type 2), and `emitBlockCurve` writes it.
+/// A node with a `blockGradient` writes the gradient `HATCH` of the layer walk
+/// (`emitModelFills`), as Vectorworks writes the gradient box of a sheet's title-block group.
 pub fn emitBlockHatch(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32) !usize {
     if (!ctx.fills) return 0;
+    if (blockGradient(ctx, e)) |g| {
+        try emitGradientHatch(w, "0", nodeLineweight(ctx.stream, e, ctx.class_record), g.q, .{ .v = ctx.plan_z }, g.colours, g.axis, ctx.gen, owner);
+        for (g.q) |p| try growRec(ctx.bbox, ctx.ext, p.x, p.y);
+        ctx.hatched.* += 1;
+        return 1;
+    }
     if (foregroundArc(ctx.stream, e, ctx.k)) |a| {
-        try emitPieHatch(w, "0", a, 0, black_fill, ctx.gen, owner);
+        try emitPieHatch(w, "0", a, ctx.plan_z, black_fill, ctx.gen, owner);
         // The pie is the centre and the arc: an arc left out after its fill grows nothing else.
         try growRec(ctx.bbox, ctx.ext, a.cx, a.cy);
         arcBbox(ctx.bbox, a);
@@ -7190,6 +7452,7 @@ pub fn emitBlockHatch(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32) !usi
         ctx.hatched.* += 1;
         return 1;
     }
+    if (e.td == 3 and e.frame_at != 0) return emitPlaneBoxHatch(w, ctx, e, owner);
     const h = hatchOutline(ctx.stream, e, ctx.k, ctx.class_record, ctx.mask_points) orelse return 0;
     const c = h.colour orelse {
         ctx.hatch_declined.* += 1;
@@ -7200,8 +7463,26 @@ pub fn emitBlockHatch(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32) !usi
         return 0;
     };
     defer freeHoles(ctx.gpa, &holes);
-    try emitHatchHoles(w, "0", h.q, holes.items, 0, c, ctx.gen, owner);
+    try emitHatchHoles(w, "0", h.q, holes.items, ctx.plan_z, c, ctx.gen, owner);
     for (h.q) |p| try growRec(ctx.bbox, ctx.ext, p.x, p.y);
+    ctx.hatched.* += 1;
+    return 1;
+}
+
+/// The solid `HATCH` of a box (td3) in a tilted frame, in the frame's OCS (`boxPlane`), under the
+/// rules of `hatchOutline` for a box. Vectorworks writes it before the box's POLYLINE, as for a
+/// box in the plan.
+fn emitPlaneBoxHatch(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32) !usize {
+    if (holeContour(ctx.stream, e) or blackForeground(ctx.stream, e)) return 0;
+    const c = (hatchColour(ctx.stream, e, ctx.class_record) orelse return 0) orelse {
+        ctx.hatch_declined.* += 1;
+        return 0;
+    };
+    var q: [5]Pt = undefined;
+    const pl = boxPlane(ctx.stream, e, ctx.k, q[0..4]) orelse return 0;
+    q[4] = q[0];
+    try emitHatchIn(w, "0", &q, &.{}, .{ .v = pl.elev, .n = pl.n }, c, ctx.gen, owner);
+    for (pl.xy) |p| try growRec(ctx.bbox, ctx.ext, p.x, p.y);
     ctx.hatched.* += 1;
     return 1;
 }
@@ -7226,7 +7507,7 @@ pub fn emitWhiteHoles(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32) !usi
         return 0;
     };
     defer freeHoles(ctx.gpa, &holes);
-    if (holes.items.len == 0) return emitMask(w, ctx, e, .block, owner, null);
+    if (holes.items.len == 0) return emitMask(w, ctx, e, owner, null);
     var tiles = try holeTiles(ctx.gpa, q, holes.items);
     defer tiles.deinit(ctx.gpa);
     const lw = nodeLineweight(ctx.stream, e, ctx.class_record);
@@ -7311,7 +7592,7 @@ pub fn emitModelFills(w: anytype, stream: []const u8, e: Edge, k: f64, classes: 
             return 1;
         };
     };
-    if (maskOutline(stream, e, k, classes, .model, null, q)) |m| {
+    if (maskOutline(stream, e, k, classes, null, q)) |m| {
         if (try emitNodeWipeout(w, stream, e, layer, nodeLineweight(stream, e, classes), m, z, gen, H_BR_MODEL)) {
             for (m) |p| bboxGrow(bbox, p.x, p.y);
             masked.* += 1;
@@ -7419,9 +7700,18 @@ fn emitPatternHatch(w: anytype, stream: []const u8, layer: []const u8, q: []cons
 /// `HATCH` when its fill colour is in `fill_colours`, and returns the entity count. Null
 /// leaves the node to `emitNode`. A reference writes a tree canopy
 /// this way: 1 HATCH of 72 edges and 2 SPLINE.
-pub fn emitBlockCurve(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32) !?usize {
-    const curve = cubicSpline(ctx.stream, e, ctx.k, ctx.points) orelse return null;
+///
+/// A node that a block body holds takes the other SPLINE forms of a layer's node too
+/// (`bezierSpline` with no plane frame, `openCubicSpline`, `polylineSpanSpline`), preceded by
+/// its `WIPEOUT` and its `HATCH` as on a layer: a reference writes a curve the same way in a
+/// symbol, plug-in or group block as on its layer. A node whose +53 is 0x80 needs the plane
+/// table, which a block walk does not hold, and stays a polyline. `mask` false leaves the
+/// `WIPEOUT` to the caller: a plug-in body orders its masks itself (`pluginMasks`).
+pub fn emitBlockCurve(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32, mask: bool) !?usize {
+    const cubic = cubicSpline(ctx.stream, e, ctx.k, ctx.points);
+    const curve = cubic orelse bezierSpline(ctx.stream, null, e, ctx.k, ctx.points) orelse openCubicSpline(ctx.stream, e, ctx.k, ctx.points) orelse polylineSpanSpline(ctx.stream, e, ctx.k, ctx.points) orelse return null;
     var n: usize = 0;
+    if (mask and cubic == null) n += try emitBlockMask(w, ctx, e, owner, null);
     if (if (ctx.fills) hatchColour(ctx.stream, e, ctx.class_record) else null) |fc| {
         if (fc) |c| {
             if (splineHatch(curve, ctx.mask_points)) |q| {
@@ -7459,16 +7749,20 @@ pub fn emitRoundedRect(w: anytype, ctx: *const DefWalk, e: Edge, r: unsup_nodes.
     }
 }
 
-/// Write the td13 `e` in a block on layer 0. False when `unsupported_nodes.decodeAt` gives no
-/// rounded rectangle.
-pub fn emitBlockRoundedRect(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32) !bool {
-    if (e.td != unsup_nodes.rbox_type) return false;
-    switch (unsup_nodes.decodeAt(ctx.stream, e.off, .{})) {
-        .rounded_rect => |r| try emitRoundedRect(w, ctx, e, r, "0", owner, null),
-        else => return false,
-    }
+/// Write the td13 `e` in a block on layer 0, after its `WIPEOUT` when `emitBlockMask` masks
+/// it, as a layer's td13 is. A reference writes a white rounded rectangle in a group block as a
+/// WIPEOUT of 261 vertices, the `maskOutline` clip, before its SPLINE. Returns the entity
+/// count, or null when `unsupported_nodes.decodeAt` gives no rounded rectangle.
+pub fn emitBlockRoundedRect(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32) !?usize {
+    if (e.td != unsup_nodes.rbox_type) return null;
+    const r = switch (unsup_nodes.decodeAt(ctx.stream, e.off, .{})) {
+        .rounded_rect => |r| r,
+        else => return null,
+    };
+    const masks = try emitBlockMask(w, ctx, e, owner, null);
+    try emitRoundedRect(w, ctx, e, r, "0", owner, null);
     ctx.written[13] += 1;
-    return true;
+    return masks + 1;
 }
 
 /// The definition a td15 symbol instance points at, through the ref list.
@@ -7495,6 +7789,8 @@ test "emitModelFills: a fill-only box on a layer grows the drawing extent by its
         .{ .at = 180, .v = 5 },
     }) |f| std.mem.writeInt(u64, buf[f.at..][0..8], @bitCast(f.v), .little);
     std.mem.writeInt(i32, buf[256 + 90 ..][0..4], 2, .little);
+    // The class's fill pattern (`fillPattern`, +96) is 1, solid.
+    std.mem.writeInt(i32, buf[256 + 96 ..][0..4], 1, .little);
     try classes.put(949, 256);
     const box = Edge{ .owner = 0, .off = 0, .td = 3, .size = 188 };
     try std.testing.expect(unstroked(&buf, box, &classes));
@@ -8893,6 +9189,32 @@ test "XtOffset: the shell of solid.shell.surface meets the corner of its referen
     };
 }
 
+test "FitSurface: the foot on a spline closed in u, started on its seam, crosses it to the point's side with `cross`" {
+    const a = std.testing.allocator;
+    // A NURBS cylinder of radius 1 about z, z 0..2: a whole circle in u, so u = 0 and u = 1 are
+    // the seam at angle 0.
+    const w = @sqrt(0.5);
+    const xy = [9][3]f64{ .{ 1, 0, 1 }, .{ 1, 1, w }, .{ 0, 1, 1 }, .{ -1, 1, w }, .{ -1, 0, 1 }, .{ -1, -1, w }, .{ 0, -1, 1 }, .{ 1, -1, w }, .{ 1, 0, 1 } };
+    var net: [72]f64 = undefined;
+    for (xy, 0..) |c, i| for (0..2) |j| {
+        const z: f64 = @floatFromInt(2 * j);
+        net[(i * 2 + j) * 4 ..][0..4].* = .{ c[2] * c[0], c[2] * c[1], c[2] * z, c[2] };
+    };
+    const bs = try bsa.Surface.init(a, .{ .u_degree = 2, .v_degree = 1, .n_u = 9, .n_v = 2, .vertex_dim = 4, .rational = true, .u_closed = true, .vertices = &net, .u_mult = &.{ 3, 2, 2, 2, 3 }, .v_mult = &.{ 2, 2 }, .u_knots = &.{ 0, 0.25, 0.5, 0.75, 1 }, .v_knots = &.{ 0, 1 } });
+    defer bs.deinit(a);
+    try std.testing.expect(bs.closed_u);
+    const fs = FitSurface{ .spline = .{ .bs = bs, .place = .{} } };
+    // Points just below the seam (angle < 0), on and off the surface, with feet started at u = 0.
+    for ([_]f64{ -0.3, -0.01, -1e-4 }) |t| for ([_]f64{ 1, 1.5 }) |rad| {
+        const p = [3]f64{ rad * @cos(t), rad * @sin(t), 0.7 };
+        const f = (try fs.foot(p, .{ 0, 0.35 }, .cross)).?;
+        try std.testing.expect(dist3(f.q, .{ @cos(t), @sin(t), 0.7 }) < 1e-9);
+        try std.testing.expect(f.uv[0] > 0.75);
+        // `clamp` keeps the side of the start, as a curve in (u, v) needs.
+        try std.testing.expect((try fs.foot(p, .{ 0, 0.35 }, .clamp)).?.uv[0] == 0);
+    };
+}
+
 test "FitSurface: the foot on a CONE, SPHERE or TORUS lies on the surface along its outward normal from the point" {
     const ax = unit3(.{ 0.2, -0.3, 1 });
     const xa = unit3(cross3(.{ 0, 1, 0 }, ax));
@@ -8907,7 +9229,7 @@ test "FitSurface: the foot on a CONE, SPHERE or TORUS lies on the surface along 
     for ([_]XtRevolve{ cone, sphere, torus }) |rv| for (0..20) |i| {
         const t: f64 = @floatFromInt(i);
         const p = add3(rv.p, .{ 13 * @cos(t), 11 * @sin(1.3 * t), 5 * @cos(0.7 * t) });
-        const f = (try (FitSurface{ .revolve = rv }).foot(p, null)).?;
+        const f = (try (FitSurface{ .revolve = rv }).foot(p, null, .clamp)).?;
         const d = sub3(f.q, rv.p);
         const z = dot3(d, ax);
         try std.testing.expectApproxEqAbs(0, rv.off(len3(sub3(d, scale3(ax, z))), z), 1e-9);
@@ -9138,4 +9460,29 @@ test "XtRevolve.offPoles: an edge over a sphere pole turns the axis away from it
     var cone = rv;
     cone.kind = .cone;
     try std.testing.expectEqual(rv.axis, (try cone.offPoles(pk, &loops, &coedges, &over, &over_ev)).axis);
+}
+
+test "holeHalf: a square with a square hole, cut at x 5, gives each side's ring from the top crossing round to it" {
+    const a = std.testing.allocator;
+    const outer = [_]Pt{ .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 10 }, .{ .x = 0, .y = 10 }, .{ .x = 0, .y = 0 } };
+    const hole = [_]Pt{ .{ .x = 3, .y = 3 }, .{ .x = 7, .y = 3 }, .{ .x = 7, .y = 7 }, .{ .x = 3, .y = 7 }, .{ .x = 3, .y = 3 } };
+    const want = [2][9][2]f64{
+        .{ .{ 5, 10 }, .{ 10, 10 }, .{ 10, 0 }, .{ 5, 0 }, .{ 5, 3 }, .{ 7, 3 }, .{ 7, 7 }, .{ 5, 7 }, .{ 5, 10 } },
+        .{ .{ 5, 10 }, .{ 0, 10 }, .{ 0, 0 }, .{ 5, 0 }, .{ 5, 3 }, .{ 3, 3 }, .{ 3, 7 }, .{ 5, 7 }, .{ 5, 10 } },
+    };
+    for ([2]bool{ true, false }, want) |right, wp| {
+        const r = (try holeHalf(a, &outer, &hole, 5, right)).?;
+        defer a.free(r);
+        try std.testing.expectEqual(wp.len, r.len);
+        for (r, wp) |p, q| {
+            try std.testing.expectEqual(q[0], p.x);
+            try std.testing.expectEqual(q[1], p.y);
+        }
+    }
+    // A line that misses the hole gives no ring.
+    try std.testing.expect((try holeHalf(a, &outer, &hole, 8, true)) == null);
+    // A hole that reaches below the outline: the line crosses each ring twice, but the hole's
+    // lower crossing is outside the outline's, so neither side gives a ring.
+    const low = [_]Pt{ .{ .x = 3, .y = -2 }, .{ .x = 7, .y = -2 }, .{ .x = 7, .y = 7 }, .{ .x = 3, .y = 7 }, .{ .x = 3, .y = -2 } };
+    for ([2]bool{ true, false }) |right| try std.testing.expect((try holeHalf(a, &outer, &low, 5, right)) == null);
 }

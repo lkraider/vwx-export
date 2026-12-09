@@ -459,7 +459,7 @@ def main(argv):
                 out.write("%s\t%s\t%s\tdiffers\tno ours.dxf or reference in WORK\n" % (key + (c,)))
             continue
         try:
-            audit = json.load(open(os.path.join(d, "audit.json")))
+            audit = json.load(open(os.path.join(d, "audit.json"), encoding="utf-8"))
         except (OSError, ValueError):
             audit = None
         for c in cols:

@@ -175,8 +175,10 @@ def tally(classes):
 
 def page():
     rows = load(BOARD)
-    corpus = dict(line.split("\t", 1) for line in open(BOARD[:-4] + ".corpus").read().splitlines() if "\t" in line)
-    url = re.search(r"^ROSETTA_URL=(\S+)", open(os.path.join(ROOT, "tools", "rosetta-corpus.sh")).read(), re.M).group(1)
+    corpus_lines = open(BOARD[:-4] + ".corpus", encoding="utf-8").read().splitlines()
+    corpus = dict(line.split("\t", 1) for line in corpus_lines if "\t" in line)
+    corpus_sh = open(os.path.join(ROOT, "tools", "rosetta-corpus.sh"), encoding="utf-8").read()
+    url = re.search(r"^ROSETTA_URL=(\S+)", corpus_sh, re.M).group(1)
     report = load(BOARD[:-4] + ".report.tsv")
     match = {(r["case"], r["profile"]): r for r in load(MATCH)}
     defects = {(r["case"], r["profile"]) for r in load(OPEN_ROWS) if r["fix_row"].startswith("exporter-defect")}

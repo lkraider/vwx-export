@@ -300,7 +300,7 @@ def main():
             bad.append(row)
             rows.append(row)
     tsv = os.path.join(base, f"fuzz-{tag}.tsv") if base else os.path.join(HERE, "raw", f"fuzz-{tag}.tsv")
-    with open(tsv, "w") as f:
+    with open(tsv, "w", encoding="utf-8") as f:
         f.write("kind\tinput\tcmd\toutcome\tmessage" + ("\texpected\tverdict" if check else "") + "\n")
         for r in rows:
             f.write("\t".join(map(str, r)) + "\n")

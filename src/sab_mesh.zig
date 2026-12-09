@@ -59,7 +59,9 @@ pub fn faces(gpa: Allocator, body: SabBody, tol: f64, decline: *?Decline) !?[]Tr
 /// declines with the same reason, wherever the chord test alone did.
 pub fn facesIn(gpa: Allocator, body: SabBody, tol: f64, decline: *?Decline, budget: Budget) !?[]Tri {
     var out: std.ArrayList(Tri) = .empty;
-    errdefer out.deinit(gpa);
+    // A decline returns null after earlier faces have added triangles; `toOwnedSlice` leaves
+    // the list empty, so this frees nothing on success.
+    defer out.deinit(gpa);
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
     const a = arena_state.allocator();
@@ -334,6 +336,32 @@ fn surfaceOf(a: Allocator, surface: SabBody.Surface, loops: []const []const V3) 
     }
 }
 
+/// Points of the untrimmed surface `sf` on a grid over its whole domain: `per_span` steps in
+/// each knot span of each direction, the span ends included. A direction with more spans takes
+/// fewer steps per span, so that it has at most `max_side` + 1 points; past `max_side` spans it
+/// takes the knots alone, one point per span and the end.
+/// The points lie on the surface, so they bound its faces from outside, where the control net
+/// can reach past the surface. Errors when the surface does not read. `a` owns the result.
+pub fn surfaceSamples(a: Allocator, sf: SabSurface, per_span: usize, max_side: usize) ![]V3 {
+    const s = try splineSurface(a, sf);
+    var ts: [2]std.ArrayList(f64) = .{ .empty, .empty };
+    for ([2]bspline.Basis{ s.bu, s.bv }, &ts) |b, *t| {
+        var spans: usize = 0;
+        for (b.degree..b.n) |k| spans += @intFromBool(b.u[k + 1] > b.u[k]);
+        const per = @max(1, @min(per_span, max_side / @max(spans, 1)));
+        for (b.degree..b.n) |k| {
+            if (!(b.u[k + 1] > b.u[k])) continue;
+            for (0..per) |i| try t.append(a, b.u[k] + (b.u[k + 1] - b.u[k]) * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(per)));
+        }
+        try t.append(a, b.hi());
+    }
+    const out = try a.alloc(V3, ts[0].items.len * ts[1].items.len);
+    for (ts[0].items, 0..) |u, i| for (ts[1].items, 0..) |v, j| {
+        out[i * ts[1].items.len + j] = try s.eval(u, v);
+    };
+    return out;
+}
+
 fn splineSurface(a: Allocator, sf: SabSurface) !bspline.Surface {
     const ku = try distinct(a, sf.knots[0]);
     const kv = try distinct(a, sf.knots[1]);
@@ -438,6 +466,31 @@ fn segDist(p: V3, s0: V3, s1: V3) f64 {
     return @sqrt(dot(r, r));
 }
 
+test "surfaceSamples: a direction of many knot spans keeps to max_side + 1 points, and past max_side spans takes its knots" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Degree 1 in both directions: `spans` spans in u, 1 in v. The points lie on the plane
+    // z = 0 at (i, j).
+    for ([_][3]usize{ .{ 1, 65, 65 }, .{ 4, 257, 65 }, .{ 40, 241, 65 }, .{ 256, 257, 65 }, .{ 300, 301, 65 } }) |c| {
+        const spans = c[0];
+        const knots = try a.alloc(f64, spans + 3);
+        knots[0] = 0;
+        for (0..spans + 1) |i| knots[i + 1] = @floatFromInt(i);
+        knots[spans + 2] = @floatFromInt(spans);
+        const pts = try a.alloc(V3, 2 * (spans + 1));
+        for (0..spans + 1) |i| for (0..2) |j| {
+            pts[i * 2 + j] = .{ @floatFromInt(i), @floatFromInt(j), 0 };
+        };
+        const sf = SabSurface{ .n = .{ spans + 1, 2 }, .degree = .{ 1, 1 }, .knots = .{ knots, &.{ 0, 0, 1, 1 } }, .points = pts, .weights = null };
+        const got = try surfaceSamples(a, sf, 64, 256);
+        try std.testing.expectEqual(c[1] * c[2], got.len);
+        // The first and last points are the corners of the domain.
+        try std.testing.expectEqual(V3{ 0, 0, 0 }, got[0]);
+        try std.testing.expectEqual(V3{ @floatFromInt(spans), 1, 0 }, got[got.len - 1]);
+    }
+}
+
 test "faces: a unit square face meshes to 2 triangles whose outer edges are drawn and whose diagonal is hidden" {
     const gpa = std.testing.allocator;
     const pts = [_]V3{ .{ 0, 0, 0 }, .{ 1, 0, 0 }, .{ 1, 1, 0 }, .{ 0, 1, 0 } };
@@ -476,4 +529,31 @@ test "faces: a unit square face meshes to 2 triangles whose outer edges are draw
     try std.testing.expectApproxEqAbs(@as(f64, 1), area, 1e-9);
     try std.testing.expect(drawn >= 4);
     try std.testing.expect(hidden >= 2);
+}
+
+test "faces: a body that declines on a later face frees the triangles of the faces before it" {
+    // std.testing.allocator fails the test on any block left allocated.
+    const pts = [_]V3{ .{ 0, 0, 0 }, .{ 1, 0, 0 }, .{ 1, 1, 0 }, .{ 0, 1, 0 } };
+    const line = SabBody.Curve{ .line = .{ .p = .{ 0, 0, 0 }, .d = .{ 1, 0, 0 } } };
+    const edges = [_]SabBody.Bedge{
+        .{ .v = .{ 0, 1 }, .t = .{ 0, 1 }, .coedge = 0, .curve = line },
+        .{ .v = .{ 1, 2 }, .t = .{ 0, 1 }, .coedge = 1, .curve = line },
+        .{ .v = .{ 2, 3 }, .t = .{ 0, 1 }, .coedge = 2, .curve = line },
+        .{ .v = .{ 3, 0 }, .t = .{ 0, 1 }, .coedge = 3, .curve = line },
+    };
+    var coedges: [4]SabBody.Coedge = undefined;
+    for (&coedges, 0..) |*c, i| c.* = .{ .partner = null, .edge = i, .reversed = false, .loop = 0 };
+    const plane = SabBody.Surface{ .plane = .{ .p = .{ 0, 0, 0 }, .n = .{ 0, 0, 1 }, .x = .{ 1, 0, 0 } } };
+    // Face 0 is the unit square, which meshes; face 1 has no loop, so the body declines there.
+    const body = SabBody{
+        .faces = &.{ .{ .surface = plane, .reversed = false, .loops = .{ 0, 1 } }, .{ .surface = plane, .reversed = false, .loops = .{ 1, 1 } } },
+        .loops = &.{.{ .face = 0, .first = 0, .end = 4 }},
+        .coedges = &coedges,
+        .edges = &edges,
+        .points = &pts,
+    };
+    var decline: ?Decline = null;
+    try std.testing.expect(try faces(std.testing.allocator, body, 1e-3, &decline) == null);
+    try std.testing.expectEqual(@as(usize, 1), decline.?.face);
+    try std.testing.expectEqualStrings("no_loop", decline.?.why);
 }

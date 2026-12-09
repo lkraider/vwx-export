@@ -37,11 +37,13 @@
 //! boundary. The grid starts with the knot lines. Each cell keeps the part of the region
 //! inside it. That part is traced along the boundary pieces and the cell sides, then split
 //! into triangles by ear clipping in (a, b). Vertices on a grid line are shared by the cells
-//! on both sides. A cell whose triangles deviate more than the tolerance at 7 sample points
-//! each splits its column, its row or both by edge sag. A cell with a closed boundary inside
-//! it, or a trace or ear clipping that fails, splits both. Only marked columns and rows
-//! split. The deviation is `Bound.sampled`. It excludes `Domain.max_dist`, the distance of
-//! the source loop points from the surface. `Mesh.proved` is the largest Hessian bound of
+//! on both sides. A cell whose triangles deviate more than `bspline.stop_share` of the
+//! tolerance (a margin, as points between the samples can deviate more) at 7 sample points
+//! each (the centroid, the edge midpoints and three points between) splits its column, its
+//! row or both by edge sag. A cell with a closed boundary inside it, or a trace or ear
+//! clipping that fails, splits both. Only marked columns and rows split. The deviation is
+//! `Bound.sampled`. It excludes `Domain.max_dist`, the distance of the source loop points
+//! from the surface. `Mesh.proved` is the largest Hessian bound of
 //! `bspline.Curvature` over the triangles. It is null when a triangle crosses a knot where
 //! the surface is C0.
 //!
@@ -174,6 +176,22 @@ const Prep = struct {
                 if (!(dist3(x, q[0]) <= tol)) break false;
             } else true;
         };
+        // On a whole horn torus both pole lines are the one point on the axis, so a loop point
+        // there inverts to either. It takes the pole line nearer its neighbours in the loop.
+        if (prep.pole[0] and prep.pole[1]) {
+            const p0 = place.apply(try if (prep.swap) s.eval(prep.lo[1], prep.lo[0]) else s.eval(prep.lo[0], prep.lo[1]));
+            const p1 = place.apply(try if (prep.swap) s.eval(prep.hi[1], prep.lo[0]) else s.eval(prep.lo[0], prep.hi[1]));
+            if (dist3(p0, p1) <= tol) for (0..loops.len) |li| {
+                const st = prep.first[li];
+                const len = prep.first[li + 1] - st;
+                for (0..len) |k| {
+                    const p = &prep.ab[st + k];
+                    if (p[1] != prep.lo[1] and p[1] != prep.hi[1]) continue;
+                    const nb = (prep.ab[st + (k + len - 1) % len][1] + prep.ab[st + (k + 1) % len][1]) / 2;
+                    p[1] = if (nb - prep.lo[1] <= prep.hi[1] - nb) prep.lo[1] else prep.hi[1];
+                }
+            };
+        }
     }
 
     /// The a step of the segment from p to q the shorter way around a closed a, or null for a
@@ -240,10 +258,21 @@ const Prep = struct {
                     if (!reverse and (at_lo.? != (r < 0))) prep.pole_right = true;
                 }
             }
+            // A loop that only runs along the seam, up from one pole to the other and back down,
+            // as on a whole horn torus, bounds the whole domain: each pole line closes it where
+            // the walk reaches that pole.
+            const seam_only = prep.closed and prep.pole[0] and prep.pole[1] and for (0..len) |k| {
+                if (prep.aStep(prep.ab[st + k], prep.ab[st + (k + 1) % len]) != null) break false;
+            } else true;
             for (0..len) |k| {
                 const k0 = if (reverse) len - 1 - k else k;
                 const k1 = if (reverse) (2 * len - 2 - k) % len else (k + 1) % len;
+                const n0 = prep.n;
                 try prep.segment(prep.ab[st + k0], prep.ab[st + k1], @intCast(li), &turn);
+                if (seam_only and prep.n > n0 and prep.onPole(prep.ab[st + k1])) {
+                    const e = prep.pieces[prep.n - 1].q;
+                    try prep.push(e, .{ if (e[0] == prep.hi[0]) prep.lo[0] else prep.hi[0], e[1] }, @intCast(li));
+                }
                 if (pole_turns != 0 and prep.onPole(prep.ab[st + k1]) and prep.n > prep.pfirst[li]) {
                     try prep.poleRun(@intCast(li), pole_turns);
                     turn += pole_turns * period;
@@ -883,7 +912,7 @@ const Build = struct {
         }
         // Marks.
         for (0..ncell) |c| {
-            if (!cell_bad[c] and !(cell_dev[c] > b.tol)) continue;
+            if (!cell_bad[c] and !(cell_dev[c] > bspline.stop_share * b.tol)) continue;
             const bx = b.cellBox(c);
             if ((bx[1] - bx[0]) <= 1e-12 * b.range[0] or (bx[3] - bx[2]) <= 1e-12 * b.range[1]) b.tiny = true;
             const i = c / nr;
@@ -1452,6 +1481,23 @@ test "loops: a window across the seam of a closed cylinder in u and in v" {
     }
 }
 
+test "loops: the refinement stops at stop_share of the tolerance" {
+    const a = testing.allocator;
+    var net: [72]f64 = undefined;
+    const s = try Surface.init(a, cylinder(&net, false));
+    defer s.deinit(a);
+    const w = onCylinder(5, .{ -50, 70, 70, 10, -50 }, .{ 0.3, 0.3, 1.5, 0.9, 1.7 });
+    const d = try loopTrim(s, .{}, &.{&w}, 1e-9);
+    // Over 120 tolerances the 7-point figure of the last pass falls between 0.97 tol and
+    // tol for some of them, where a stop at the tolerance itself would accept the mesh.
+    for (0..120) |k| {
+        const tol = 1e-3 * (1 + @as(f64, @floatFromInt(k)) / 60);
+        const m = try s.meshDomain(a, .{}, d, .{ .tol = tol, .flip = d.clockwise });
+        defer m.deinit(a);
+        try testing.expect(m.deviation <= bspline.stop_share * tol);
+    }
+}
+
 /// A whole rational unit sphere: u runs once around z from the +x seam, v from the south
 /// pole (v = 0) to the north pole (v = 1). Closed in u, with a pole at each end of v.
 fn sphere(net: *[180]f64) bspline.SurfaceFields {
@@ -1475,6 +1521,35 @@ fn sphere(net: *[180]f64) bspline.SurfaceFields {
         .v_mult = &.{ 3, 2, 3 },
         .u_knots = &.{ 0, 0.25, 0.5, 0.75, 1 },
         .v_knots = &.{ 0, 0.5, 1 },
+    };
+}
+
+/// A whole rational torus about z of major radius `big` and minor radius 1: u runs once around
+/// z from the +x seam, v once around the profile circle from its point nearest the axis. With
+/// `big` 1 it is a horn torus: both v ends are the one point on the axis.
+fn torus(net: *[324]f64, big: f64, v_closed: bool) bspline.SurfaceFields {
+    const h = @sqrt(0.5);
+    const cu = [9][3]f64{ .{ 1, 0, 1 }, .{ 1, 1, h }, .{ 0, 1, 1 }, .{ -1, 1, h }, .{ -1, 0, 1 }, .{ -1, -1, h }, .{ 0, -1, 1 }, .{ 1, -1, h }, .{ 1, 0, 1 } };
+    const cv = [9][3]f64{ .{ -1, 0, 1 }, .{ -1, -1, h }, .{ 0, -1, 1 }, .{ 1, -1, h }, .{ 1, 0, 1 }, .{ 1, 1, h }, .{ 0, 1, 1 }, .{ -1, 1, h }, .{ -1, 0, 1 } };
+    for (cu, 0..) |pu, i| for (cv, 0..) |pv, j| {
+        const w = pu[2] * pv[2];
+        const rho = big + pv[0];
+        net[(i * 9 + j) * 4 ..][0..4].* = .{ w * rho * pu[0], w * rho * pu[1], w * pv[1], w };
+    };
+    return .{
+        .u_degree = 2,
+        .v_degree = 2,
+        .n_u = 9,
+        .n_v = 9,
+        .vertex_dim = 4,
+        .rational = true,
+        .u_closed = true,
+        .v_closed = v_closed,
+        .vertices = net,
+        .u_mult = &.{ 3, 2, 2, 2, 3 },
+        .v_mult = &.{ 3, 2, 2, 2, 3 },
+        .u_knots = &.{ 0, 0.25, 0.5, 0.75, 1 },
+        .v_knots = &.{ 0, 0.25, 0.5, 0.75, 1 },
     };
 }
 
@@ -1530,6 +1605,37 @@ test "loops: a sphere face cut open along its seam from a pole closes along the 
             try testing.expect(q[1] <= 0.3 + 1e-12);
         }
     }
+}
+
+test "loops: a loop up the seam of a whole horn torus and back down bounds the whole surface" {
+    const a = testing.allocator;
+    var net: [324]f64 = undefined;
+    const s = try Surface.init(a, torus(&net, 1, false));
+    defer s.deinit(a);
+    try testing.expect(s.closed_u and !s.closed_v);
+    // The profile circle at u = 0 from the axis point around and back to it, then the same
+    // points back down: the loop has no a step and touches both poles.
+    var uv: [16 + 15]P2 = undefined;
+    for (0..17) |k| uv[k] = .{ 0, @as(f64, @floatFromInt(k)) / 16 };
+    for (1..15) |k| uv[16 + k] = .{ 0, 1 - @as(f64, @floatFromInt(k)) / 16 };
+    var l: [uv.len]V3 = undefined;
+    for (uv, &l) |q, *p| p.* = try s.eval(q[0], q[1]);
+    const dr = loopTrim(s, .{}, &.{&l}, 1e-9);
+    try testing.expect(if (dr) |_| true else |_| false);
+    const d = dr catch unreachable;
+    const m = try s.meshDomain(a, .{}, d, .{ .tol = 2e-2, .flip = d.clockwise });
+    defer m.deinit(a);
+    try testing.expect(m.deviation <= 2e-2);
+    // The area of a horn torus of radii 1 is 4·pi², less the chord sag.
+    var area: f64 = 0;
+    for (m.tris) |t| {
+        const e1 = sub3(m.pts[t[1]], m.pts[t[0]]);
+        const e2 = sub3(m.pts[t[2]], m.pts[t[0]]);
+        const c = V3{ e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+        area += @sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]) / 2;
+    }
+    try testing.expectApproxEqRel(4 * std.math.pi * std.math.pi, area, 1e-2);
+    try testing.expect(area <= 4 * std.math.pi * std.math.pi);
 }
 
 test "loops: a segment the short way across the seam that ends on the seam ends on the side it reaches" {

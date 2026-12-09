@@ -7,7 +7,6 @@ run() holds an exclusive lock on $VWX_TMP_DEFAULT/oda.lock (or the temp folder) 
 Callers may run ODA from several processes at once, and `xvfb-run -a` can pick one display for two
 calls that start together, after which one of them fails.
 """
-import fcntl
 import os
 import subprocess
 import tempfile
@@ -19,7 +18,9 @@ def converter():
 
 def run(args, **kwargs):
     """subprocess.run([converter()] + args, **kwargs), with no other ODA call running."""
+    import fcntl  # POSIX only; importing this module must work on Windows, where ODA is not run
+
     lock = os.path.join(os.environ.get("VWX_TMP_DEFAULT") or tempfile.gettempdir(), "oda.lock")
-    with open(lock, "a") as fh:
+    with open(lock, "a", encoding="utf-8") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         return subprocess.run([converter()] + list(args), **kwargs)

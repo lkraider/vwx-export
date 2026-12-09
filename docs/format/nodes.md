@@ -78,12 +78,28 @@ from reference 0; the owner addresses match them. `decode` moves each header's f
 widens the reference list to the 80-byte form (`widen2008`). The records after the header are shorter than in the
 80-byte layout: a rectangle (type 3) is 96 bytes against 108 in VW24 and an arc (type 6) 118 against 130.
 
-A layer (type 31) is 588 bytes after the header and holds its name as a Pascal string (a u8 length at `+108`, then the
-characters) and its drawing scale as an f64 at `+204` (1, 8, 16, 48, 64 and 360 across the 47 layers of the 15
-documents). Its design or sheet kind and its visibility are not read, so `widen2008` rewrites each layer as the
-VW20/VW21 layer record with that name and scale, a design layer, visible at elevation 0. The header byte at `+19` lands
-on the active-layer byte (`+31`), where one layer per document has bit 0 set, but the export does not read it for this
-layout, so `$CLAYER` is `0`.
+A layer (type 31) is 588 bytes after the header:
+- its name as a Pascal string (a u8 length at `+108`, then up to 63 characters in the 64-byte slot `+108..+172`);
+- its visibility as an i16 at `+172` (`0` on a visible layer, `-1` on a hidden one, at the start of the 32-byte block
+  `+172..+204` that matches `+216..+248` of the 80-byte layout; `0` on 45 of the 47 layers across the 15 documents and
+  `-1` on the 2 hidden icon layers of `Icon drawing.vwx`);
+- its drawing scale as an f64 at `+204` (1, 8, 16, 48, 64 and 360 across the 47 layers);
+- its kind as a u8 at `+518` (`1` on a design layer, `2` on a sheet layer, inside the 108-byte tail `+480..+588` that
+  equals `+496..+604` of a VW20/VW21 layer body, where `pascal_layer_kind_at` is at `+534`; `1` on 38 design layers and
+  `2` on the 9 sheet layers `'A200-FIRST FLOOR PLAN'`, `'Letter Size'` and `'Legal Size'`, which also hold the sheet DPI
+  72 as a u16 at `+520`);
+- the active-layer bit (bit `0x01`) at header `+19` (`+31` after widening; set on one layer in each of the 15
+  documents).
+
+`widen2008` rewrites each layer as the VW20/VW21 layer record with its name at `+204`, its hidden i16 at `+268`
+(`layerHidden`), its scale at `+300`, its kind at `+614`, its active bit at `+31`, and elevation 0 (`appendLayer2008`,
+`findPascalLayerName`). The kind (`+518`), visibility (`+172`) and active (`+19`) values separate the 9 sheet layers
+and 2 hidden design layers from the other layers across the 47 layers of the 15 documents with no exception, and
+Vectorworks 2027 Viewer's layer list shows the same kind, visibility, active layer and scale on `kludgebuttons.vwx` (3
+sheet layers and 5 design layers, `Mod-Floor-1` active at `1-1/2"=1'`) and `Icon drawing.vwx` (5 design layers, `ICONS - S`
+and `ICONS - K times roman` invisible, `ICONS - S-2` active at `1:1`). No Vectorworks 2008 DXF export of these documents
+is available; a Vectorworks 2008 export that disagrees would change these offsets in `appendLayer2008`
+(`src/vwx_container.zig`).
 
 Lines (type 2), 2D loci (type 17), rectangles (type 3) and arcs (type 6) have a 16-byte attribute prefix after the
 header instead of the 24-byte one of the 80-byte layout (`widenPrefix2008`):
@@ -182,12 +198,20 @@ never read at 80-byte offsets: `dxf` writes the layers, the classes, the symbols
 mapped 2D and 3D objects, and one `vw2008_unread` report row per unmapped document type that names the type and the
 count. `solid` and `visible` exit 2 on this layout.
 
-Six of the 15 documents also hold header-only nodes of type 128, 214 in all, which no other layout has. Each is 40
-bytes, all zero apart from its size, its type and `0x40` at `+19`, and each follows a rectangle (type 3) directly. The
-rectangle before it, and only such a rectangle, holds a u32 at `+8` that looks like an address, though no reference or
-owner in the document names it. Across successive saves of one document the count grows with editing, and a later
-save holds none. The node's purpose is not read. `decode` leaves exactly this node out and counts it in its layout
-line; a node of any other type above 127 stops the walk with exit 2.
+Six of the 15 documents also hold header-only nodes of type 128, 214 in all. Each is 40 bytes, all zero apart from its
+size, its type and `0x40` at `+19`, and each follows a rectangle (type 3) directly. The rectangle before it, and only
+such a rectangle, holds a u32 at `+8` that looks like an address, though no reference or owner in the document names
+it. Across successive saves of one document the count grows with editing, and a later save holds none. The node's
+purpose is not read. `decode` leaves exactly this node out and counts it in its layout line; a node of any other type
+above 127 stops the walk with exit 2.
+
+The 80-byte layout holds a header-only node of type 128 too. It is 80 bytes with no node marker at `+8`; apart from its
+size, its type and `0x40` at `+31`, only `+56` to `+71` are set, and no reference or owner names it. 69 rosetta copies
+saved by Vectorworks 2022 to 2025 hold 103 of them, between objects; the Vectorworks 2027 saves of the same cases hold
+none. Its purpose is not read. Every command leaves it out of the stream as the body is decoded (`skipNode`,
+`normaliseLayout` in `src/vwx_container.zig`) and `decode` counts it in a layout line, so the offsets that `decode`,
+the stderr report and `VWX_SOURCE` give are in the stream without it. A node of type 128 with the marker or of another
+size, and a node of any other type above 127, still stops the walk with exit 2.
 
 ## The tree
 

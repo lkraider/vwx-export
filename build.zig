@@ -65,6 +65,20 @@ pub fn build(b: *std.Build) void {
         }) });
         b.step(t[0], t[1]).dependOn(&b.addRunArtifact(suite).step);
     }
+    // raster.zig and check.zig are also command-line programs: tools/lib/raster/raster_build.py
+    // builds raster.zig as one on every host, Windows included. Their test steps also compile each
+    // for Windows, so a call that Windows lacks fails on any host.
+    for ([_][2][]const u8{
+        .{ "test-check", "tests/m3d-complete-export/check.zig" },
+        .{ "test-raster", "tools/lib/raster/raster.zig" },
+    }) |t| {
+        const win_exe = b.addExecutable(.{ .name = std.fs.path.stem(t[1]), .root_module = b.createModule(.{
+            .root_source_file = b.path(t[1]),
+            .target = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .windows }),
+            .optimize = test_optimize,
+        }) });
+        b.top_level_steps.get(t[0]).?.step.dependOn(&win_exe.step);
+    }
 
     // `zig build fixtures -Dfixtures-out=DIR` writes the fixture streams of
     // tests/m3d-complete-export/fixtures/ into DIR. The generator,

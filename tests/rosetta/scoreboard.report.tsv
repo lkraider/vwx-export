@@ -2,21 +2,22 @@ kind	node_type	status	reason	detail	rows	cases	first_case
 graphic	81	omitted	missing_dxf_mapping	td81 light: no LIGHT writer	1	1	spatial.light.point
 object	24	omitted	missing_decoder	uneven_levels; wire no_result	1	1	plugin.combined.11
 object	24	omitted	missing_topology	degenerate; wire no_result	15	1	plugin.combined.14
-object	34	omitted	missing_topology	bad_sections; spline_solid declined: wire_only face_loop; wire section_absent	3	3	plugin.combined.06
-object	34	omitted	missing_topology	no_result; wire no_result	12	4	plugin.combined.02
+object	34	fallback	missing_topology	no_result; lattice cells as 144 3DFACE	1	1	plugin.combined.13
+object	34	fallback	missing_topology	no_result; lattice cells as 15 3DFACE	1	1	plugin.combined.10
+object	34	fallback	missing_topology	no_result; lattice cells as 150 3DFACE	4	1	plugin.combined.12
+object	34	fallback	missing_topology	no_result; lattice cells as 27 3DFACE	5	1	plugin.combined.12
+object	34	fallback	missing_topology	no_result; lattice cells as N 3DFACE	1	1	plugin.combined.02
 object	38	omitted	missing_topology	no_result; wire no_result	16	3	plugin.combined.10
+object	84	fallback	missing_decoder	curved_face; spline_solid declined: pcurve_foot; b_surface faces 2 of 7 meshed with N points, deviation 8.532e-3 mm sampled. 2 faces over the point budget and 8 other faces as wire. proved bound 4.746e0 mm, loop distance 1.875e-12 mm, dropped 0 zero-area triangles	1	1	plugin.combined.08
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only chart_closed	2	2	plugin.combined.04
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only edge_ends	1	1	plugin.combined.02
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only fit_nodes	3	2	plugin.combined.02
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only fit_normal	1	1	plugin.combined.05a
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only intersection_edge	1	1	solid.cylinder.subtract_sphere
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only lump_ring	1	1	plugin.combined.01
-object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only pcurve_foot	1	1	plugin.combined.05a
+object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only pcurve_foot	2	2	plugin.combined.05a
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only ring_cone	2	1	plugin.combined.04
-object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only ring_cylinder	4	3	plugin.combined.03
 object	84	fallback	missing_decoder	curved_face; spline_solid declined: wire_only ring_edge	1	1	plugin.combined.12
-object	84	fallback	missing_decoder	curved_wire; spline_solid declined: wire_only ring_cylinder	1	1	plugin.combined.10
-object	84	omitted	missing_topology	xt_unreadable; wire xt_unreadable	4	2	plugin.combined.07
 object	85	fallback	missing_decoder	td85 cached_mesh points=65 faces=65 triangles=126; spline_solid declined: td95_solid_no_result	4	4	ix.spatial.156868e1946a
 object	111	fallback	missing_dxf_mapping	trim of td113 N: td113 curved spline_solid net=2x2 degree=1x1 rational=false edges=1 singular=0,0	7	4	plugin.combined.07
 object	111	fallback	missing_dxf_mapping	trim of td113 N: td113 curved trim_polygon sampled deviation=3.357e-3 mm points=34 triangles=32 dropped=0; spline_solid declined: curved_loops	2	1	plugin.combined.05a
@@ -28,5 +29,5 @@ object	111	fallback	missing_dxf_mapping	trim of td113 N: td113 rectangle spline_
 object	111	omitted	missing_topology	trim of td113 N: target omitted. td113 trim_domain; spline_solid declined: trim_domain	2	1	ix.mech.rational-surface-trim-hole-units
 object	113	fallback	missing_dxf_mapping	td113 curved trim_polygon sampled deviation=3.357e-3 mm points=34 triangles=32 dropped=0; spline_solid declined: curved_loops	2	1	plugin.combined.05a
 object	113	fallback	missing_dxf_mapping	td113 curved trim_polygon sampled deviation=7.822e-3 mm points=32 triangles=30 dropped=0; spline_solid declined: curved_twist	1	1	plugin.combined.07
+object	113	fallback	missing_dxf_mapping	td113 untrimmed rectangle_grid sampled deviation=1.297e-1 mm points=N triangles=N dropped=0; spline_solid declined: closed_singular	1	1	plugin.combined.10
 object	113	omitted	missing_topology	td113 trim_domain; spline_solid declined: trim_domain	1	1	ix.mech.rational-surface-trim-hole-units
-object	113	omitted	resource_limit	td113 tolerance_not_reached: the mesh within 0.01 mm needs more than N grid points. N is the face budget; spline_solid declined: closed_singular	1	1	plugin.combined.10

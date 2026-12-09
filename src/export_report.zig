@@ -23,7 +23,8 @@ pub const schema = "vwx-export/1";
 /// - `omitted`: the walk reached the owner and wrote nothing for it. `reason` and `detail` hold the cause.
 /// - `alternate`: the owner is in a component group of a symbol definition. The definition's
 ///   own children draw the same object.
-/// - `unreached`: no walk from a design layer reaches the owner. The DXF holds no entity for
+/// - `unreached`: no walk from a design layer reaches the owner, or no walk reaches a td14
+///   image on an exported layer or in an exported container. The DXF holds no entity for
 ///   it. `detail` is `<place> <offset>: <cause>`, or `<place>: <cause>` when the owner has no
 ///   place node. `<place>` is the `censusPlace` kind. `<cause>` is a `Complete.Unreached` name,
 ///   for example `definition 250474773: unplaced_definition`. `placements` is 0.
@@ -63,6 +64,10 @@ pub const Kind = enum { object, graphic };
 ///   refuses, or whose `i16` at +182 holds 2 (gray). `source_offset` is the record. `detail`
 ///   names the class, the `class_visibility.reason` code and the value. The rows of the class
 ///   write `"class_hidden":null`.
+/// - `layer_visibility_unknown`: one row per td31 Pascal layer record whose `i16` at +268
+///   holds a value other than 0 (visible) and -1 (hidden). `source_offset` is the record,
+///   `node_type` is 31, and `reason` is null. `detail` names the layer and the +268 value, and
+///   says the layer is treated as visible.
 /// - `b_surface_refused`: `bspline.zig` refused one B-surface face of the CSG owner at
 ///   `source_offset`. `reason` is its category. `detail` names the XT face and the code.
 /// - `b_surface_mesh_budget`: one B-surface face of the CSG owner at `source_offset` needs
@@ -72,9 +77,12 @@ pub const Kind = enum { object, graphic };
 /// - `mesh_budget`: the td40 mesh at `source_offset` holds more vertices, faces or indices than
 ///   `mesh.Limits`, or more vertices and indices than the export has left of its document
 ///   budget. `reason` is null. The object row is omitted with `resource_limit`, and
-///   `detail` names the limit. A td111 or td113 over `nurbs_nodes.Limits`, or a td113 whose
-///   mesh needs more grid points than its face, owner or document budget, gets the same row.
-///   The trims of that td113 get one row each, with the detail of their trim row.
+///   `detail` names the limit. A td111 or td113 over `nurbs_nodes.Limits`, or a trimmed td113
+///   whose mesh needs more grid points than its face, owner or document budget, gets the same
+///   row. The trims of that td113 get one row each, with the detail of their trim row. A td113
+///   meshed on a rectangle grid is written instead at the last grid within its budget: its
+///   object row is a `fallback`, and this row's `detail` adds the points written and the
+///   sampled deviation they reach.
 ///   `missing_decoder` and `missing_topology` refusals of `nurbs_nodes` get no `mesh_budget` row.
 /// - `insert_cycle`: the written INSERTs place a block inside itself. No DXF is written.
 /// - `empty_target`: an instance (td15) or plug-in (td86) at `source_offset` whose target draws
@@ -100,9 +108,10 @@ pub const Kind = enum { object, graphic };
 /// - `spline_solid_declined`: the spline writer declined the td24 extrude at `source_offset`,
 ///   and the export wrote its faceted solid. The object row stays `exact`. `reason` is null.
 ///   `detail` is the decline cause, such as `cubic_vertex`.
-/// - `vw2008_layers`: one row with source_offset 0 and node_type 0 for a document in the
-///   Vectorworks 2008 node layout. Layer kind and visibility are not read in that layout, so
-///   every layer is written as a visible design layer.
+/// - `approximated_2d`: the 2D node at `source_offset` wrote its entities in a reduced form. One
+///   row per node, whatever the number of scopes that write it. `reason` is null. `detail`:
+///   - `curve_as_corners`: a polyline (td21) with a bezier or cubic vertex wrote no SPLINE in its
+///     first scope. No spline form takes its vertices, so each vertex is drawn as a corner.
 /// - `vw2008_unread`: one row per node type of a Vectorworks 2008 document whose records are
 ///   not read. `node_type` is the document's own type and `source_offset` the first such
 ///   record in the decoded stream. `reason` is `missing_dxf_mapping`. `detail` gives the count,
@@ -118,6 +127,7 @@ pub const Code = enum {
     saturated,
     view_visibility_undecoded,
     class_visibility_unknown,
+    layer_visibility_unknown,
     insert_cycle,
     b_surface_refused,
     b_surface_mesh_budget,
@@ -126,8 +136,8 @@ pub const Code = enum {
     unsupported_graphic,
     declined_2d,
     spline_solid_declined,
-    vw2008_layers,
     vw2008_unread,
+    approximated_2d,
 };
 
 pub const Row = struct {
@@ -168,7 +178,8 @@ pub const Row = struct {
     ///   deviation measures distance only. The mesh area of a sampled mesh can exceed the
     ///   surface area.
     /// - `xt_faces` on a td84 CSG owner, with `--vw-acis=0`: `3DFACE`s of `sab_mesh.faces`, the
-    ///   faces of a body whose curved faces are planes and spheres, within
+    ///   faces of a body whose curved faces are planes and spheres, or whose B-surface faces the
+    ///   B-surface mesher all refuses, within
     ///   `acis_off_face_tol` (0.1 mm). `detail` ends `xt faces as <n> 3DFACE`. The row has no
     ///   `b_surface faces` note and no `deviation`.
     /// - `spline` on a td111: one `SPLINE` per piece with the stored degree, knots, weights

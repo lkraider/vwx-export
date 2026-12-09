@@ -8,6 +8,7 @@ const Allocator = main.Allocator;
 const Edge = main.Edge;
 const Pt = main.Pt;
 const boxCorners = main.boxCorners;
+const bitmapPattern = main.bitmapPattern;
 const bulgeArc = main.bulgeArc;
 const componentGroup = main.componentGroup;
 const containerKind = main.containerKind;
@@ -71,12 +72,17 @@ pub fn solidGroup(td: u8) bool {
 ///
 /// The search reads the linked objects, so a group whose 2D objects are all hidden writes no
 /// block.
-pub fn drawnDefinitionGroup(stream: []const u8, tree: *const Tree, off: usize) bool {
+///
+/// With `plane_3d`, a 2D object on a working plane (`onWorkingPlane`) is 3D content: Vectorworks
+/// draws it with the symbol's 3D part, in its own plane, and leaves it out of the 2D component,
+/// so a group whose 2D objects all lie on working planes writes no 2D block. An export that
+/// writes a symbol as one block passes false and keeps the group.
+pub fn drawnDefinitionGroup(stream: []const u8, tree: *const Tree, off: usize, plane_3d: bool) bool {
     if (off + 0x30 > stream.len or stream[off + 0x2f] & 0xf == 2) return false;
     const root = tree.by_off.get(off) orelse return false;
     var it = tree.walk(root);
     while (it.next_()) |ci| switch (tree.td[ci]) {
-        2, 3, 4, 5, 6, 8, 10, 13, 14, 17, 21, 22 => return true,
+        2, 3, 4, 5, 6, 8, 10, 13, 14, 17, 21, 22 => if (!plane_3d or !onWorkingPlane(stream, tree.off[ci])) return true,
         15 => {
             it.skip();
             if (instanceTarget(tree, stream, ci)) |d| {
@@ -484,6 +490,58 @@ pub fn wallPatternSolid(stream: []const u8, e: Edge, k: f64, classes: *const std
     return if (o.len == 5) o[0..4] else null;
 }
 
+/// The closed outline of a white wall component whose fill is a bitmap pattern (3 to 71) and
+/// that `wallPatternSolid` does not take, or null: a td5 of other than 4 corners, or a closed
+/// td21 of corners and radius vertices, each arc kept as the bulge of the vertex it starts at.
+/// Vectorworks writes such a component as a solid HATCH of colour 255: a 5-corner polygon on one
+/// plan, and on another two quarter rings whose HATCH boundaries hold the arcs as arc edges.
+pub fn wallPatternHatch(stream: []const u8, e: Edge, k: f64, classes: *const std.AutoHashMap(u16, usize), q: []Pt) ?[]Pt {
+    if (e.td != 5 and e.td != 21) return null;
+    const f = nodeFill(stream, e, classes) orelse return null;
+    if (f.colour != mask_fill or !bitmapPattern(stream, e.off, classes)) return null;
+    if (e.td == 5) {
+        const o = fillOutline(stream, e, k, q) orelse return null;
+        return if (o.len == 5) null else o;
+    }
+    if (e.size < 144 or (e.size - 144) % 36 != 0 or e.off + e.size > stream.len) return null;
+    const n = (e.size - 144) / 36;
+    if (n < 3 or n + 1 > q.len or !polylineClosed(stream, e.off, n)) return null;
+    for (0..n) |i| {
+        const t = vertexByte(stream, e.off, i, 17);
+        if (t != vt_corner and t != vt_radius) return null;
+        const base = e.off + 144 + 36 * i;
+        q[i] = .{ .x = coord(stream, base + 8) * k, .y = coord(stream, base) * k };
+    }
+    const m = polylineArcs(stream, e.off, n, k, q[0..n]) orelse return null;
+    if (m + 1 > q.len) return null;
+    q[m] = .{ .x = q[0].x, .y = q[0].y };
+    return q[0 .. m + 1];
+}
+
+/// The fill entity of a wall component, a td5 or td21 that `wallOutline` marks or whose line
+/// style is 0. Its outline is never drawn.
+pub const WallPiece = union(enum) {
+    /// A `WIPEOUT` of a white component with fill pattern 1 (`wallMask`).
+    mask: []Pt,
+    /// A `SOLID` of colour 255 of a white component with a fill pattern (`wallPatternSolid`).
+    solid: *const [4]Pt,
+    /// A white `HATCH` of a component with a bitmap pattern (`wallPatternHatch`).
+    hatch: []Pt,
+    /// No entity: the outline itself, an export without fills, or a fill none of the three take.
+    none,
+};
+
+/// The `WallPiece` of node `e` in a wall, or null when it is no wall component. `q` holds the
+/// points of the piece.
+pub fn wallComponent(stream: []const u8, e: Edge, k: f64, classes: *const std.AutoHashMap(u16, usize), q: []Pt, fills: bool) ?WallPiece {
+    if ((e.td != 5 and e.td != 21) or !(wallOutline(stream, e) or main.unstroked(stream, e, classes))) return null;
+    if (!fills or wallOutline(stream, e)) return .none;
+    if (wallMask(stream, e, k, classes, q)) |m| return .{ .mask = m };
+    if (wallPatternSolid(stream, e, k, classes, q)) |c| return .{ .solid = c };
+    if (wallPatternHatch(stream, e, k, classes, q)) |h| return .{ .hatch = h };
+    return .none;
+}
+
 /// Whether a line directly in a wall has line weight 0, which Vectorworks does not draw.
 /// resource.wall_style.named holds 10 such lines, 4 of them with weight 0, and its reference
 /// writes the other 6.
@@ -584,8 +642,10 @@ pub fn roofBoxRepeat(stream: []const u8, tree: *const Tree, off: usize, td: u8) 
 
 /// Whether the layer walk skips a line, polygon or polyline that sits directly under a wall
 /// with group products. It skips the node when a product group holds a node of the same
-/// type with the same geometry, when an earlier direct child of the wall has that
-/// geometry, or when the node is a line whose ends lie on the wall's centreline.
+/// type with the same geometry, when an earlier direct child of the wall that draws (not a
+/// `wallOutline`) has that geometry, or when the node is a line whose ends lie on the wall's
+/// centreline. A wall can store each component twice, as an outline that draws nothing and
+/// then as its fill; the fill is the one Vectorworks writes.
 /// In one document, 14 product walls hold 14 polygons with a product twin and 14 1 mm lines on the
 /// centreline, so every inline node there is skipped. Two component walls of another
 /// document keep the component polygons and the lines between components only as direct
@@ -606,7 +666,7 @@ pub fn wallInlineRepeat(stream: []const u8, tree: *const Tree, off: usize, td: u
     var sib = tree.children(wi);
     while (sib.next_()) |si| {
         if (si == i) break;
-        if (tree.td[si] == td and sameWallGeometry(stream, off, tree.off[si], td)) return true;
+        if (tree.td[si] == td and !wallOutline(stream, .{ .owner = 0, .off = tree.off[si], .td = td, .size = 0 }) and sameWallGeometry(stream, off, tree.off[si], td)) return true;
     }
     if (td == 2) {
         var axes = tree.children(wi);

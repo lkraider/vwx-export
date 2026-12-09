@@ -597,14 +597,18 @@ pub const Surface = struct {
         const gu = try s.seamGap(true, r);
         const gv = try s.seamGap(false, r);
         const tol = closure_rel * ext;
+        // Two opposite sides that are each one point, as on a horn torus whose profile runs
+        // from the axis point and back, are two poles, not a seam.
+        const cu = gu <= tol and !(try s.sideSpan(true, r.u0) <= tol and try s.sideSpan(true, r.u1) <= tol);
+        const cv = gv <= tol and !(try s.sideSpan(false, r.v0) <= tol and try s.sideSpan(false, r.v1) <= tol);
         if (f.u_periodic) {
             if (!(gu <= tol)) return error.PeriodicNotClosed;
-        } else if (f.u_closed != (gu <= tol)) return error.ClosedMismatch;
+        } else if (f.u_closed != cu) return error.ClosedMismatch;
         if (f.v_periodic) {
             if (!(gv <= tol)) return error.PeriodicNotClosed;
-        } else if (f.v_closed != (gv <= tol)) return error.ClosedMismatch;
-        s.closed_u = gu <= tol;
-        s.closed_v = gv <= tol;
+        } else if (f.v_closed != cv) return error.ClosedMismatch;
+        s.closed_u = cu;
+        s.closed_v = cv;
         return s;
     }
 
@@ -633,6 +637,23 @@ pub const Surface = struct {
                 for (0..4) |c| q[c] += r.n[0][i] * h[c];
             }
         }
+    }
+
+    /// The largest distance from its start of the side curve at `at`: the curve at u = `at`
+    /// when `along_u`, else at v = `at`, sampled as `seamGap` samples it. 0 on a pole.
+    fn sideSpan(s: Surface, along_u: bool, at: f64) Error!f64 {
+        const b = if (along_u) s.bv else s.bu;
+        const p0 = if (along_u) try s.eval(at, b.u[b.degree]) else try s.eval(b.u[b.degree], at);
+        var g: f64 = 0;
+        var k = b.degree;
+        while (k < b.n) : (k += 1) {
+            if (!(b.u[k + 1] > b.u[k])) continue;
+            for ([_]f64{ b.u[k], (b.u[k] + b.u[k + 1]) / 2, b.u[k + 1] }) |t| {
+                const q = if (along_u) try s.eval(at, t) else try s.eval(t, at);
+                g = @max(g, norm(sub(q, p0)));
+            }
+        }
+        return g;
     }
 
     fn seamGap(s: Surface, along_u: bool, r: Rect) Error!f64 {
@@ -776,9 +797,10 @@ pub const Surface = struct {
     /// Any other surface starts with one part per knot span. While the sampled deviation
     /// exceeds `opts.tol`, the split doubles in each direction whose grid edge midpoints sag
     /// more than `opts.tol / 4`, or in both directions when neither does. The result has
-    /// `Bound.sampled` and `Mesh.proved` from `Curvature.grid`. The refinement stops on the
-    /// sampled figure. `error.ToleranceNotReached` means the next grid exceeds
-    /// `opts.max_points`.
+    /// `Bound.sampled` and `Mesh.proved` from `Curvature.grid`. The refinement stops when the
+    /// sampled figure is at most `stop_share` of `opts.tol`. `error.ToleranceNotReached`
+    /// means the next grid exceeds `opts.max_points`; with `opts.best_effort` the last grid
+    /// within `opts.max_points` is returned instead, its sampled deviation above `opts.tol`.
     pub fn mesh(s: Surface, gpa: Allocator, place: Place, r: Rect, opts: MeshOptions) (Error || Allocator.Error)!Mesh {
         try s.checkRect(r);
         if (!(opts.tol > 0) or !std.math.isFinite(opts.tol)) return error.Segments;
@@ -803,7 +825,7 @@ pub const Surface = struct {
             const g = try s.grid(gpa, place, r, su, sv, opts.max_points);
             defer g.deinit(gpa);
             const dev = try s.sampledDeviation(place, g);
-            if (dev <= opts.tol) {
+            if (dev <= stop_share * opts.tol) {
                 var m = try gridMesh(gpa, g, .{ su, sv }, opts.flip, dev, .sampled);
                 m.proved = curv.grid(g);
                 return m;
@@ -817,8 +839,13 @@ pub const Surface = struct {
             }
             const nu = if (du) (g.us.len - 1) * 2 + 1 else g.us.len;
             const nv = if (dv) (g.vs.len - 1) * 2 + 1 else g.vs.len;
-            const next = std.math.mul(usize, nu, nv) catch return error.ToleranceNotReached;
-            if (next > opts.max_points) return error.ToleranceNotReached;
+            const next = std.math.mul(usize, nu, nv) catch std.math.maxInt(usize);
+            if (next > opts.max_points) {
+                if (!opts.best_effort) return error.ToleranceNotReached;
+                var m = try gridMesh(gpa, g, .{ su, sv }, opts.flip, dev, .sampled);
+                m.proved = curv.grid(g);
+                return m;
+            }
             if (du) su *= 2;
             if (dv) sv *= 2;
         }
@@ -921,17 +948,19 @@ pub const Surface = struct {
         return scl(d, place.scale);
     }
 
-    /// The largest distance between the surface and the triangle interpolant at the 4x4
-    /// interior parameters (1/8, 3/8, 5/8, 7/8) of every grid cell.
+    /// The largest distance between the surface and the triangle interpolant at the 7x7
+    /// interior parameters k/8 of every grid cell. They take in the half-lines of the cell and
+    /// the midpoint of its diagonal, where the sag of a chord along u, along v or across the
+    /// diagonal peaks.
     fn sampledDeviation(s: Surface, place: Place, g: Grid) Error!f64 {
         var dev: f64 = 0;
         const nv = g.vs.len;
-        const at = [_]f64{ 0.125, 0.375, 0.625, 0.875 };
+        const at = [_]f64{ 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875 };
         for (0..g.us.len - 1) |i| {
-            var ru: [4]Basis.Row = undefined;
+            var ru: [at.len]Basis.Row = undefined;
             for (at, &ru) |a, *r| r.* = try s.bu.row(g.us[i] + (g.us[i + 1] - g.us[i]) * a);
             for (0..nv - 1) |j| {
-                var rv: [4]Basis.Row = undefined;
+                var rv: [at.len]Basis.Row = undefined;
                 for (at, &rv) |b, *r| r.* = try s.bv.row(g.vs[j] + (g.vs[j + 1] - g.vs[j]) * b);
                 const p00 = g.pts[i * nv + j];
                 const p10 = g.pts[(i + 1) * nv + j];
@@ -972,17 +1001,21 @@ pub const MeshOptions = struct {
     /// Reverse every triangle. The default winding has normal du x dv.
     flip: bool = false,
     max_points: usize = 1 << 20,
+    /// When the next grid of `Surface.mesh` would pass `max_points`, return the current grid,
+    /// whose `deviation` is then above `tol`, instead of `error.ToleranceNotReached`.
+    best_effort: bool = false,
 };
 
 pub const Bound = enum {
     /// A proved upper bound on the distance from every surface point in the rectangle to
     /// the triangles. Only degree 1x1 non-rational surfaces get it.
     exact,
-    /// The largest difference at sample parameters of each grid cell or triangle: 16 per
-    /// grid cell in `Surface.mesh`, 7 per triangle in `bspline_trim.meshLoops`. Points
-    /// between the samples deviate more on curved surfaces. A rational cylinder of radius
-    /// 1000 mm deviates 6.7 % above its sampled figure. `Mesh.proved` gives
-    /// the bound.
+    /// The largest difference at sample parameters of each grid cell or triangle: 49 per
+    /// grid cell in `Surface.mesh`, 7 per triangle in `bspline_trim.meshLoops`, the edge
+    /// and diagonal midpoints among them. Points between the samples can deviate more on
+    /// curved surfaces, so the refinement stops at `stop_share` of the tolerance, a margin
+    /// that dense sampling checks.
+    /// `Mesh.proved` gives the bound.
     sampled,
 };
 
@@ -1205,6 +1238,13 @@ fn netMax(rows: []const [max_degree + 1][4]f64, cols: usize) [2]f64 {
     for (rows) |r| for (r[0..cols]) |x| acc(&m, x);
     return m;
 }
+
+/// The share of the tolerance at which the sampled refinement of `Surface.mesh` and
+/// `bspline_trim.meshLoops` stops. The samples include the points where the sag of a chord
+/// peaks, but a peak can still fall between them, so the stop keeps a margin below the
+/// tolerance. 0.97 is a chosen margin, not a derived bound: it is checked by sampling every
+/// triangle densely against the surface on the corpus, where no face lies past its tolerance.
+pub const stop_share = 0.97;
 
 /// The grid split per span for a bound of the form x / seg².
 fn segments(x: f64) Error!usize {
@@ -2188,7 +2228,7 @@ test "bilinear: the twisted patch z = uv has the proved bound and meets it" {
     const g = try s.grid(testing.allocator, .{}, s.domain(), 5, 5, 100);
     defer g.deinit(testing.allocator);
     const sampled = try s.sampledDeviation(.{}, g);
-    try testing.expect(sampled <= m.deviation);
+    try testing.expect(sampled <= m.deviation * (1 + 1e-12));
     try testing.expect(sampled > 0.9 * m.deviation);
 }
 
@@ -2292,6 +2332,30 @@ test "rational: a rational surface of revolution sweeps a quarter cylinder" {
         try testing.expectApproxEqAbs(2, @sqrt(p[0] * p[0] + p[1] * p[1]), 1e-14);
         try testing.expectApproxEqAbs(5 * q[1], p[2], 1e-14);
     }
+}
+
+test "mesh: the refinement stops at stop_share of the tolerance, not at the tolerance" {
+    // z = u² over a step h sags h²/4 at the step midpoint. 16 steps sag 1/1024 = 0.977e-3:
+    // within 1e-3 but past 0.97e-3, so the split doubles to 32.
+    const net = [_]f64{ 0, 0, 0, 0, 1, 0, 0.5, 0, 0, 0.5, 1, 0, 1, 0, 1, 1, 1, 1 };
+    const s = try Surface.init(testing.allocator, .{
+        .u_degree = 2,
+        .v_degree = 1,
+        .n_u = 3,
+        .n_v = 2,
+        .vertex_dim = 3,
+        .rational = false,
+        .vertices = &net,
+        .u_mult = &.{ 3, 3 },
+        .v_mult = &.{ 2, 2 },
+        .u_knots = &.{ 0, 1 },
+        .v_knots = &.{ 0, 1 },
+    });
+    defer s.deinit(testing.allocator);
+    const m = try s.mesh(testing.allocator, .{}, s.domain(), .{ .tol = 1e-3 });
+    defer m.deinit(testing.allocator);
+    try testing.expectEqual([2]usize{ 32, 1 }, m.seg);
+    try testing.expectApproxEqRel(1.0 / 4096.0, m.deviation, 1e-9);
 }
 
 test "knots: repeated interior knots and an unclamped open vector" {
@@ -2479,7 +2543,7 @@ test "refusal: invalid fields return their reason codes" {
     try testing.expectEqual(Category.missing_decoder, category(error.PeriodicNotClosed));
 }
 
-test "mesh: a rational surface that needs more points than allowed is refused" {
+test "mesh: a rational surface that needs more points than allowed is refused, or with best_effort meshed at the last grid within them" {
     const w = @sqrt(0.5);
     const net = [_]f64{ 2, 0, 0, 1, 2, 0, 5, 1, 2 * w, 2 * w, 0, w, 2 * w, 2 * w, 5 * w, w, 0, 2, 0, 1, 0, 2, 5, 1 };
     const s = try Surface.init(testing.allocator, .{
@@ -2497,6 +2561,18 @@ test "mesh: a rational surface that needs more points than allowed is refused" {
     });
     defer s.deinit(testing.allocator);
     try testing.expectError(error.ToleranceNotReached, s.mesh(testing.allocator, .{}, s.domain(), .{ .tol = 1e-9, .max_points = 100 }));
+    // With best_effort the last grid within the limit is returned. Its deviation is the
+    // sampled one, above the tolerance, and finer grids reach a smaller one.
+    const m = try s.mesh(testing.allocator, .{}, s.domain(), .{ .tol = 1e-9, .max_points = 100, .best_effort = true });
+    defer m.deinit(testing.allocator);
+    try testing.expect(m.pts.len > 4 and m.pts.len <= 100);
+    try testing.expect(m.tris.len > 0);
+    try testing.expect(m.deviation > 1e-9);
+    try testing.expectEqual(Bound.sampled, m.bound);
+    const coarse = try s.mesh(testing.allocator, .{}, s.domain(), .{ .tol = 1e-9, .max_points = 20, .best_effort = true });
+    defer coarse.deinit(testing.allocator);
+    try testing.expect(coarse.pts.len < m.pts.len);
+    try testing.expect(coarse.deviation > m.deviation);
 }
 
 test "trim: an iso rectangle loop is accepted and other loops are refused" {
@@ -2819,7 +2895,7 @@ fn denseLattice(s: Surface, place: Place, m: Mesh, n: usize) !f64 {
     return worst;
 }
 
-test "proved: the bound of z = k·u² equals the closed-form sag k·h²/4 and the 16 samples miss it" {
+test "proved: the bound of z = k·u² equals the closed-form sag k·h²/4 and the samples reach it" {
     const k = 3.0;
     // Quadratic Bezier in u: x = u, z = k·u². Linear in v: y = v.
     const net = [_]f64{ 0, 0, 0, 0, 1, 0, 0.5, 0, 0, 0.5, 1, 0, 1, 0, k, 1, 1, k };
@@ -2842,13 +2918,13 @@ test "proved: the bound of z = k·u² equals the closed-form sag k·h²/4 and th
     const h = 1 / @as(f64, @floatFromInt(m.seg[0]));
     // The chord of k·u² over a step h sags k·h²/4 at the step midpoint.
     try testing.expectApproxEqRel(k * h * h / 4, m.proved.?, 1e-12);
-    // The 16 samples per cell sit at 1/8, 3/8, 5/8 and 7/8 of the step: k·h²·15/64 at most.
-    try testing.expect(m.deviation <= k * h * h * 15 / 64 * (1 + 1e-12));
-    try testing.expect(m.deviation < m.proved.?);
+    // The samples take in the step midpoint, so the sampled figure is the sag itself.
+    try testing.expectApproxEqRel(m.proved.?, m.deviation, 1e-12);
+    try testing.expect(m.deviation <= stop_share * 1e-3);
     try testing.expect(try denseSameParam(s, .{}, m, 16) <= m.proved.? * (1 + 1e-12));
 }
 
-test "proved: a rational cylinder of radius 1000 mm bounds the dense sag above the sampled figure" {
+test "proved: a rational cylinder of radius 1000 mm: the samples reach the dense sag and the bound holds it" {
     const a = testing.allocator;
     const net = cylinderNet();
     const s = try Surface.init(a, cylinderFields(&net));
@@ -2867,8 +2943,9 @@ test "proved: a rational cylinder of radius 1000 mm bounds the dense sag above t
         radial = @max(radial, 1000 - @sqrt(p[0] * p[0] + p[1] * p[1]));
     };
     const dense = try denseSameParam(s, place, m, 16);
-    try testing.expect(radial > m.deviation);
-    try testing.expect(dense >= radial);
+    // The sag of the u chords peaks on the half-lines that the samples take in.
+    try testing.expect(dense <= m.deviation * (1 + 1e-9));
+    try testing.expect(dense + 1e-9 >= radial);
     try testing.expect(m.proved.? >= dense);
 }
 
@@ -2899,6 +2976,34 @@ fn testSphere(a: Allocator, c: V3, r: f64) !Surface {
         .u_knots = &.{ 0, 0.25, 0.5, 0.75, 1 },
         .v_knots = &.{ 0, 0.5, 1 },
     });
+}
+
+test "init: two sides that are each one point are poles, not a seam" {
+    const a = testing.allocator;
+    const h = @sqrt(0.5);
+    const cu = [9][3]f64{ .{ 1, 0, 1 }, .{ 1, 1, h }, .{ 0, 1, 1 }, .{ -1, 1, h }, .{ -1, 0, 1 }, .{ -1, -1, h }, .{ 0, -1, 1 }, .{ 1, -1, h }, .{ 1, 0, 1 } };
+    const cv = [9][3]f64{ .{ -1, 0, 1 }, .{ -1, -1, h }, .{ 0, -1, 1 }, .{ 1, -1, h }, .{ 1, 0, 1 }, .{ 1, 1, h }, .{ 0, 1, 1 }, .{ -1, 1, h }, .{ -1, 0, 1 } };
+    // A horn torus (major radius = minor) and a ring torus (major above minor), both whole,
+    // the profile from its point nearest the axis.
+    for ([_]f64{ 1, 3 }) |big| {
+        var net: [324]f64 = undefined;
+        for (cu, 0..) |pu, i| for (cv, 0..) |pv, j| {
+            const w = pu[2] * pv[2];
+            const rho = big + pv[0];
+            net[(i * 9 + j) * 4 ..][0..4].* = .{ w * rho * pu[0], w * rho * pu[1], w * pv[1], w };
+        };
+        const horn = big == 1;
+        const sr = Surface.init(a, .{ .u_degree = 2, .v_degree = 2, .n_u = 9, .n_v = 9, .vertex_dim = 4, .rational = true, .u_closed = true, .v_closed = !horn, .vertices = &net, .u_mult = &.{ 3, 2, 2, 2, 3 }, .v_mult = &.{ 3, 2, 2, 2, 3 }, .u_knots = &.{ 0, 0.25, 0.5, 0.75, 1 }, .v_knots = &.{ 0, 0.25, 0.5, 0.75, 1 } });
+        try testing.expect(if (sr) |_| true else |_| false);
+        const s = sr catch unreachable;
+        defer s.deinit(a);
+        // The horn torus is closed around its axis only; its profile ends are poles.
+        try testing.expect(s.closed_u and s.closed_v == !horn);
+    }
+    // A sphere keeps its flags: closed in u, its 2 poles distinct points.
+    const sp = try testSphere(a, .{ 0, 0, 0 }, 1);
+    defer sp.deinit(a);
+    try testing.expect(sp.closed_u and !sp.closed_v);
 }
 
 test "invert: points on a sphere near its poles and on its seam invert onto the sphere" {

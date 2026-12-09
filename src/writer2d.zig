@@ -20,6 +20,7 @@ const TestWalk = main.TestWalk;
 const TestWire = main.TestWire;
 const Tree = main.Tree;
 const Z = main.Z;
+const writeExtrusion = main.writeExtrusion;
 const arialWidth = main.arialWidth;
 const bsa = main.bsa;
 const cc = main.cc;
@@ -165,7 +166,7 @@ pub const DxfLayer = struct {
     /// about THIS layer, and 128 counters is 1 KB against a 234 MB stream.
     types: [128]usize = [_]usize{0} ** 128,
     /// A negative colour in the DXF layer table turns the layer off.
-    /// A design layer reads it from `layer_hidden_at`. A derived layer is hidden when every
+    /// A design layer reads it with `layerHidden`. A derived layer is hidden when every
     /// entity on it comes from a hidden design layer.
     hidden: bool = false,
     from_hidden: bool = false,
@@ -455,7 +456,8 @@ pub const LayerRule = struct {
 /// One node's owner edge: which address claims it, and what it is. Carrying the type
 /// and size here avoids a second lookup for every child. `frame_at` is the stream offset of
 /// the node's plane frame (see `planeFrameAt`), or 0 for a node that stores world points.
-/// `polygonVertices` and the td5 path of `emitNode` read it.
+/// `polygonVertices` and the td5 path of `emitNode` read it. For a box (td3) it is the offset
+/// of a `tiltedFrameAt` frame, read by `boxPlane`.
 pub const Edge = struct { owner: u64, off: usize, td: u8, size: usize, frame_at: usize = 0 };
 
 /// The point (x, y) of a node with plane frame `frame_at` in world coordinates: Mᵀ·(x, y, 0) + t.
@@ -735,13 +737,13 @@ const text_cap_ratio = 183.0 / 256.0;
 /// which no reference holds, and for a justified text (4).
 const TextAnchor = struct { attach: u8, dy: f64 };
 
-fn textAnchor(stream: []const u8, off: usize, ascent: f64) ?TextAnchor {
+fn textAnchor(stream: []const u8, off: usize, cap_ratio: f64, ascent: f64) ?TextAnchor {
     const col: u8 = switch (stream[off + 233]) {
         1...3 => |h| h,
         else => return null,
     };
     return switch (stream[off + 232]) {
-        1 => .{ .attach = col, .dy = text_cap_ratio - ascent },
+        1 => .{ .attach = col, .dy = cap_ratio - ascent },
         3 => .{ .attach = 3 + col, .dy = 0 },
         4 => .{ .attach = 6 + col, .dy = -0.21 },
         5 => .{ .attach = 6 + col, .dy = 0.03 },
@@ -763,7 +765,7 @@ test "textAnchor: the alignment bytes give the attachment and the offset, and an
         const v, const h, const attach, const dy = tc;
         node[232] = v;
         node[233] = h;
-        const a = textAnchor(&node, 0, 0.9);
+        const a = textAnchor(&node, 0, text_cap_ratio, 0.9);
         try std.testing.expectEqual(attach, if (a) |x| x.attach else null);
         if (a) |x| try std.testing.expectApproxEqAbs(dy, x.dy, 1e-12);
     }
@@ -927,6 +929,56 @@ test "emitNode: a plug-in's middle-centre text turned past 90 degrees is written
     }
 }
 
+test "emitNode: Helvetica Neue uses its measured cap-height and ascent ratios, and --text-ascent applies to Arial" {
+    const gpa = std.testing.allocator;
+    // Font table (td74) with 2 entries: 0 = Arial, 1 = Helvetica Neue.
+    var ft = [_]u8{0} ** (82 + 2 * 518);
+    ft[25] = 74;
+    std.mem.writeInt(u32, ft[0..4], ft.len, .little);
+    std.mem.writeInt(u32, ft[80..84], 2, .little);
+    for ("Arial", 0..) |c, i| std.mem.writeInt(u16, ft[86 + 2 * i ..][0..2], c, .little);
+    for ("Helvetica Neue", 0..) |c, i| std.mem.writeInt(u16, ft[86 + 518 + 2 * i ..][0..2], c, .little);
+    main.text_font_table = &ft;
+    main.text_styles_used = 0;
+    defer main.text_font_table = null;
+
+    // A top-aligned td10 at (317.5, -50.8) with size 635.0 / 3.0 (211.666667 mm), as in
+    // plugin.combined.11's Welding Symbol - Misc (AWS).
+    var s = [_]u8{0} ** 310;
+    std.mem.writeInt(u16, s[258..260], 1, .little);
+    std.mem.writeInt(u16, s[166..168], 1, .little);
+    std.mem.writeInt(u64, s[168..176], @bitCast(@as(f64, -50.8)), .little);
+    std.mem.writeInt(u64, s[176..184], @bitCast(@as(f64, 317.5)), .little);
+    std.mem.writeInt(u64, s[192..200], @bitCast(@as(f64, 1.0)), .little);
+    s[232] = 1;
+    s[233] = 1;
+    std.mem.writeInt(u64, s[262 + 22 ..][0..8], @bitCast(@as(f64, 635.0 / 3.0)), .little);
+    s[308] = '2';
+    const e = Edge{ .owner = 0, .off = 0, .td = 10, .size = s.len };
+
+    for ([_]struct { u16, f64, f64, f64, []const u8 }{
+        .{ 0, text_ascent_default, -89.991406, 151.308594, "\n7\nArial\n" },
+        .{ 0, 0.905, -91.049740, 151.308594, "\n7\nArial\n" },
+        .{ 1, text_ascent_default, -101.125955, 150.757378, "\n7\nHelvetica Neue\n" },
+        .{ 1, 0.905, -101.125955, 150.757378, "\n7\nHelvetica Neue\n" },
+    }) |tc| {
+        const fi, const asc, const want_y, const want_h, const want_style = tc;
+        std.mem.writeInt(u16, s[262 + 16 ..][0..2], fi, .little);
+        var out: std.Io.Writer.Allocating = .init(gpa);
+        defer out.deinit();
+        var points: [4]Pt = undefined;
+        var nn: usize = 0;
+        var bbox = [4]f64{ std.math.inf(f64), std.math.inf(f64), -std.math.inf(f64), -std.math.inf(f64) };
+        var size_bad = [_]usize{0} ** 128;
+        var curve_bad: usize = 0;
+        var gen = HandleGen{};
+        try std.testing.expect(try emitNode(&out.writer, &s, e, null, "0", -3, null, true, &points, &nn, &bbox, null, &size_bad, &curve_bad, &gen, 1, asc, 0, 0x40, false));
+        try std.testing.expectApproxEqAbs(want_y, try main.testGroup(out.written(), "20"), 1e-6);
+        try std.testing.expectApproxEqAbs(want_h, try main.testGroup(out.written(), "40"), 1e-6);
+        try std.testing.expect(std.mem.indexOf(u8, out.written(), want_style) != null);
+    }
+}
+
 /// The longest run of text DXF puts in one group-1/3 value before continuing in
 /// another group. The DXF reference gives 250 characters per chunk.
 const mtext_chunk = 250;
@@ -1013,15 +1065,24 @@ test "utf16ToMText: with caret_lf, LF goes out as ^J and CR as \\P" {
     try std.testing.expectEqualStrings("a\\Pb\\Pc\\{", buf[0..utf16ToMText(&buf, bytes, false)]);
 }
 
-/// The text styles the references name in MTEXT group 7, with the font file and the `ACAD`
-/// xdata of their STYLE rows. The document holds the font name only.
-const TextStyle = struct { name: []const u8, file: []const u8, family: []const u8, flags: u32 };
+/// The text styles the references name in MTEXT group 7, with the font file, the `ACAD`
+/// xdata of their STYLE rows, and the cap-height and ascent ratios of the font. The document
+/// holds the font name only. The three Helvetica Neue texts of plugin.combined.11 (Welding
+/// Symbol - Misc (AWS)) measure cap_ratio 1094/1536 and ascent 0.950.
+const TextStyle = struct {
+    name: []const u8,
+    file: []const u8,
+    family: []const u8,
+    flags: u32,
+    cap_ratio: f64 = text_cap_ratio,
+    ascent: ?f64 = null,
+};
 
 pub const text_styles = [_]TextStyle{
     .{ .name = "Arial", .file = "Arial.ttf", .family = "Arial", .flags = 0 },
     .{ .name = "Arial (bold)", .file = "Arial Bold.ttf", .family = "Arial", .flags = 0x2000000 },
     .{ .name = "Arial (italic)", .file = "Arial Italic.ttf", .family = "Arial", .flags = 0x1000000 },
-    .{ .name = "Helvetica Neue", .file = "HelveticaNeue.ttc", .family = "Helvetica Neue", .flags = 0 },
+    .{ .name = "Helvetica Neue", .file = "HelveticaNeue.ttc", .family = "Helvetica Neue", .flags = 0, .cap_ratio = 1094.0 / 1536.0, .ascent = 0.950 },
 };
 
 /// The td74 node: n at +80, then n entries of 518 bytes from +82. Entry i holds a u16 id at
@@ -1293,6 +1354,16 @@ pub fn emitNode(
                 size_bad[3] += 1;
                 return false;
             }
+            if (e.frame_at != 0) {
+                const pl = boxPlane(stream, e, k, points[0..4]) orelse {
+                    size_bad[3] += 1;
+                    return false;
+                };
+                boxOrder(stream, e.off, points[0..4]);
+                for (pl.xy) |p| try growRec(bbox, ext, p.x, p.y);
+                try writePolyline(w, layer, lw, pen, match, points[0..4], if (match) linetype_gen | 1 else 1, .{ .v = pl.elev, .n = pl.n }, gen, nn, owner);
+                return true;
+            }
             if (!boxOutline(stream, e.off, k, points[0..4])) {
                 size_bad[3] += 1;
                 return false;
@@ -1495,6 +1566,12 @@ pub fn emitNode(
                 size_bad[10] += 1;
                 return false;
             }
+            const styles = stream[e.off + 262 + 2 * nl ..][0 .. 38 * ns];
+            const style = if (main.text_font_table) |t| if (ns > 0) textStyle(t, styles[0..38]) else null else null;
+            if (style) |i| main.text_styles_used |= @as(u4, 1) << i;
+            const style_name = if (style) |i| text_styles[i].name else "Standard";
+            const cap_ratio = if (style) |i| text_styles[i].cap_ratio else text_cap_ratio;
+            const asc = if (style) |i| text_styles[i].ascent orelse ascent else ascent;
             const oy = coord(stream, e.off + 168) * k;
             const ox = coord(stream, e.off + 176) * k;
             // The unit direction of the baseline, stored as (sin, cos).
@@ -1503,8 +1580,8 @@ pub fn emitNode(
             // The record holds the point that `textAnchor` names. With top box alignment, and
             // in the plain form, it is the box top. DXF attachment 1 wants the
             // cap-height line, and the difference is a font metric: see `text_ascent_default`.
-            const anchor = if (full) textAnchor(stream, e.off, ascent) else null;
-            const drop = -(if (anchor) |a| a.dy else text_cap_ratio - ascent) * style_size * k;
+            const anchor = if (full) textAnchor(stream, e.off, cap_ratio, asc) else null;
+            const drop = -(if (anchor) |a| a.dy else cap_ratio - asc) * style_size * k;
             const text_start = e.off + e.size - 2 * n;
             const stored = stream[text_start..][0 .. 2 * n];
             const em = style_size * k;
@@ -1512,7 +1589,7 @@ pub fn emitNode(
             const shift = if (measured) |m| (rewriteShift(stored, m) orelse 0) * em else 0;
             const x = ox + shift * cs + drop * sn;
             const y = oy + shift * sn - drop * cs;
-            const height = text_cap_ratio * em;
+            const height = cap_ratio * em;
             // The references of the *D blocks put the middle centre 0.01 em plus half the Arial
             // width right of the line start, and 0.57 em above the bottom of the stored frame.
             // x fits to 1e-5 in em over the horizontal linear dimensions of the references of
@@ -1539,11 +1616,6 @@ pub fn emitNode(
             // annotation.dimension.units_1_1.mm. The plain form keeps 4 decimals.
             var hb: [32]u8 = undefined;
             const hs = if (match or full) try std.fmt.bufPrint(&hb, "{d}", .{height}) else try std.fmt.bufPrint(&hb, "{d:.4}", .{height});
-
-            const styles = stream[e.off + 262 + 2 * nl ..][0 .. 38 * ns];
-            const style = if (main.text_font_table) |t| if (ns > 0) textStyle(t, styles[0..38]) else null else null;
-            if (style) |i| main.text_styles_used |= @as(u4, 1) << i;
-            const style_name = if (style) |i| text_styles[i].name else "Standard";
             var buf: [max_text_chars * 6 + 1024]u8 = undefined;
             const styled = if (style != null and !(if (text) |t| t.rewrites() else false)) utf16ToMTextStyled(&buf, stored, main.text_font_table.?, styles, stream[e.off + 262 + 2 * nl + 38 * ns ..][0 .. 4 * nr], full) else 0;
             const len = if (styled > 0) styled else utf16ToMText(&buf, stored, full);
@@ -1597,7 +1669,7 @@ pub fn emitNode(
 /// reference writes closed, and clear in all 24 that it writes open.
 pub const vt_corner = 0;
 
-const vt_bezier = 1;
+pub const vt_bezier = 1;
 
 pub const vt_radius = 4;
 
@@ -2194,6 +2266,14 @@ fn ovalGeom(stream: []const u8, off: usize, k: f64) ?Oval {
 }
 
 pub fn boxCorners(stream: []const u8, off: usize, k: f64, q: *[4]Pt) bool {
+    if (!boxRing(stream, off, k, q)) return false;
+    const t = boxShift(stream, off, k, q);
+    for (q) |*p| p.* = .{ .x = p.x + t.x, .y = p.y + t.y };
+    return true;
+}
+
+/// The four corners of a box as stored, before `boxShift`.
+fn boxRing(stream: []const u8, off: usize, k: f64, q: *[4]Pt) bool {
     const y0 = coord(stream, off + 140) * k;
     const x0 = coord(stream, off + 148) * k;
     // The pair is a direction and is divided by its length. 36 boxes in door plug-ins
@@ -2209,9 +2289,36 @@ pub fn boxCorners(stream: []const u8, off: usize, k: f64, q: *[4]Pt) bool {
     q[1] = .{ .x = x0 + l1 * dx, .y = y0 + l1 * dy };
     q[2] = .{ .x = x0 + l1 * dx - l2 * dy, .y = y0 + l1 * dy + l2 * dx };
     q[3] = .{ .x = x0 - l2 * dy, .y = y0 + l2 * dx };
-    const t = boxShift(stream, off, k, q);
-    for (q) |*p| p.* = .{ .x = p.x + t.x, .y = p.y + t.y };
     return true;
+}
+
+/// A box in a tilted plane frame, in the object coordinate system (OCS) of the frame's plane:
+/// the extrusion `n`, the elevation along it, and each corner's plan point (x, y) in `xy`.
+pub const BoxPlane = struct { n: [3]f64, elev: f64, xy: [4]Pt };
+
+/// The box (td3) whose `e.frame_at` is a `tiltedFrameAt` frame (F, f), with its four corners in
+/// the OCS of the frame's plane in `q`. A corner (x, y) of the box lies at Fᵀ(x, y, 0) + f, as a
+/// framed td14 image does (`unsup_nodes.planeFrame`). The extrusion is F's third row, the OCS
+/// axes follow from it by the arbitrary-axis rule (`main.arbitraryAxis`), and the elevation is
+/// f along it. The header box at +104 holds the plan projection, so no `boxShift` applies.
+/// Vectorworks writes a box in a vertical frame this way, outline and fill: on one plan, 16 boxes
+/// in frame (0, -1, 0) match its POLYLINE and HATCH vertices, extrusion and elevation.
+pub fn boxPlane(stream: []const u8, e: Edge, k: f64, q: *[4]Pt) ?BoxPlane {
+    if (e.td != 3 or e.frame_at == 0 or e.size != 188 or !boxRing(stream, e.off, 1, q)) return null;
+    var f: [12]f64 = undefined;
+    for (&f, 0..) |*x, j| x.* = coord(stream, e.frame_at + 8 * j);
+    const n = [3]f64{ f[6], f[7], f[8] };
+    const axes = main.arbitraryAxis(n);
+    var r = BoxPlane{ .n = n, .elev = (f[9] * n[0] + f[10] * n[1] + f[11] * n[2]) * k, .xy = undefined };
+    for (q, &r.xy) |*p, *g| {
+        const v = [3]f64{ p.x * f[0] + p.y * f[3] + f[9], p.x * f[1] + p.y * f[4] + f[10], p.x * f[2] + p.y * f[5] + f[11] };
+        g.* = .{ .x = v[0] * k, .y = v[1] * k };
+        p.* = .{
+            .x = (v[0] * axes[0][0] + v[1] * axes[0][1] + v[2] * axes[0][2]) * k,
+            .y = (v[0] * axes[1][0] + v[1] * axes[1][1] + v[2] * axes[1][2]) * k,
+        };
+    }
+    return r;
 }
 
 /// The corners of a box node in the order of a box POLYLINE. Vectorworks writes a box
@@ -2221,8 +2328,12 @@ pub fn boxCorners(stream: []const u8, off: usize, k: f64, q: *[4]Pt) bool {
 /// SOLID and `fillOutline` read `boxCorners` directly and keep its order.
 fn boxOutline(stream: []const u8, off: usize, k: f64, q: *[4]Pt) bool {
     if (!boxCorners(stream, off, k, q)) return false;
-    if (coord(stream, off + 172) * coord(stream, off + 180) > 0) std.mem.reverse(Pt, q);
+    boxOrder(stream, off, q);
     return true;
+}
+
+fn boxOrder(stream: []const u8, off: usize, q: *[4]Pt) void {
+    if (coord(stream, off + 172) * coord(stream, off + 180) > 0) std.mem.reverse(Pt, q);
 }
 
 /// The translation that moves the rebuilt corners `q` onto the header box at +104, or
@@ -2307,14 +2418,28 @@ pub fn isPlaneTable(stream: []const u8, off: usize, size: usize) bool {
 /// `u16` at +50 indexes a frame of `plane_table` (see `isPlaneTable`). Only a frame whose
 /// third row is (0, 0, 1) is taken.
 pub fn planeFrameAt(stream: []const u8, plane_table: ?usize, off: usize) ?usize {
+    const at = frameAt(stream, plane_table, off) orelse return null;
+    for ([_]usize{ 2, 5, 6, 7 }) |j| if (coord(stream, at + 8 * j) != 0) return null;
+    if (coord(stream, at + 64) != 1) return null;
+    return at;
+}
+
+/// The offset of the plane frame of the node at `off` when the frame is one `planeFrameAt`
+/// does not take, and orthonormal (`unsup_nodes.planeFrame`), or null. A box (td3) keeps it in
+/// `Edge.frame_at`, and `boxPlane` writes the box in the frame's plane.
+pub fn tiltedFrameAt(stream: []const u8, plane_table: ?usize, off: usize) ?usize {
+    const at = frameAt(stream, plane_table, off) orelse return null;
+    if (planeFrameAt(stream, plane_table, off) != null) return null;
+    _ = unsup_nodes.planeFrame(stream, plane_table.?, off) orelse return null;
+    return at;
+}
+
+fn frameAt(stream: []const u8, plane_table: ?usize, off: usize) ?usize {
     const table = plane_table orelse return null;
     if (stream[off + 53] != 0x80) return null;
     const i = @as(usize, std.mem.readInt(u16, stream[off + 50 ..][0..2], .little));
     if (i >= std.mem.readInt(u32, stream[table + 120 ..][0..4], .little)) return null;
-    const at = table + 130 + 96 * i;
-    for ([_]usize{ 2, 5, 6, 7 }) |j| if (coord(stream, at + 8 * j) != 0) return null;
-    if (coord(stream, at + 64) != 1) return null;
-    return at;
+    return table + 130 + 96 * i;
 }
 
 /// A B-spline of degree 2 over `ctrl`, at elevation `z`. With `spans` false the knot vector
@@ -2452,52 +2577,101 @@ fn periodicQuadratic(v: []const Pt, ctrl: []Pt) Spline {
     return .{ .ctrl = ctrl, .closed = true, .z = 0 };
 }
 
-/// The SPLINE of an open, unframed polyline (td21) of corner, arc and bezier vertices with at
-/// least one bezier vertex, in drawing units, or null. `bezierSpline` takes the forms with
-/// no arc vertex and one corner at each end.
+/// The SPLINE of an open polyline (td21) with a corner at each end and only cubic vertices
+/// between, in drawing units, or null.
+///
+/// Each cubic vertex stores the curve's control point at its bytes +20 (y) and +28 (x). The
+/// curve is the clamped uniform quadratic B-spline over the first corner, those points and
+/// the last corner: n control points for n vertices. Reference SPLINEs of a 13-vertex and a
+/// 61-vertex node hold 15 and 109 control points: the same curve with knots inserted, which
+/// it matches to 3.2e-4 mm.
+///
+/// `points` must hold n points.
+pub fn openCubicSpline(stream: []const u8, e: Edge, k: f64, points: []Pt) ?Spline {
+    if (e.td != 21 or e.size < 144 or (e.size - 144) % 36 != 0 or e.off + e.size > stream.len) return null;
+    if (stream[e.off + 53] != 0) return null;
+    const n = (e.size - 144) / 36;
+    if (n < 3 or n > points.len) return null;
+    if (std.mem.readInt(u16, stream[e.off + 142 ..][0..2], .little) != n) return null;
+    if (polylineClosed(stream, e.off, n)) return null;
+    for (0..n) |j| {
+        const want: u8 = if (j == 0 or j == n - 1) vt_corner else vt_cubic;
+        if (vertexByte(stream, e.off, j, 17) != want) return null;
+        if (j + 1 < n and vertexByte(stream, e.off, j, 16) & 0x80 == 0) return null;
+        const base = e.off + 144 + 36 * j;
+        const at: usize = if (want == vt_cubic) 20 else 0;
+        points[j] = .{ .x = coord(stream, base + at + 8) * k, .y = coord(stream, base + at) * k };
+    }
+    return .{ .ctrl = points[0..n], .closed = false, .z = 0 };
+}
+
+/// The SPLINE of a polyline (td21) of corner, arc and bezier vertices with at least one bezier
+/// vertex, in drawing units, or null. `bezierSpline` takes the forms with no arc vertex and
+/// one corner at each end, or one corner in all, and the frames that byte +53 = 0x80 names.
+/// Byte +53 here is 0 or 0xff, which both store world points: a closed polyline of 0xff
+/// inside a group writes its vertices where the reference's SPLINE has its control points.
 ///
 /// The curve is a chain of quadratic spans in a `Spline` with `spans` set. A bezier vertex
 /// is the control point of a span between the ends `bezierSpline` gives it. An arc vertex is
 /// the fillet `arcFillet` gives it: a rational span from one tangent point to the other, with
-/// the vertex as control point at weight cos(sweep / 2). An arc vertex at an end of the
+/// the vertex as control point at weight cos(sweep / 2). An arc vertex at an end of an open
 /// polyline, or one with no fillet, is a corner. A line span with its midpoint as control
-/// point joins each pair of span ends that differ.
+/// point joins each pair of span ends that differ. A closed polyline needs a corner: its
+/// chain starts at its first corner and ends there.
 ///
 /// planar.polyline.asym holds one, of vertices corner, arc, bezier, corner, corner. Its
 /// reference SPLINE draws the same curve. Its knots are spaced by span chord on the spans
 /// before the bezier span. It joins the line from the arc into the bezier span with a single
-/// knot, so it holds 10 control points where this one holds 11.
+/// knot, so it holds 10 control points where this one holds 11. A closed one of 7 corners
+/// and 1 bezier vertex has the 15 control points of its reference SPLINE, which is closed
+/// and periodic.
 ///
-/// `points` must hold 5n + 1 points for n vertices. The vertices are kept in its last n.
-pub fn openPolylineSpline(stream: []const u8, e: Edge, k: f64, points: []Pt) ?Spline {
+/// `points` must hold 5n + 6 points for n vertices. The vertices, from the first corner of
+/// a closed polyline and back to it, are kept in its last n (n + 1 when closed).
+pub fn polylineSpanSpline(stream: []const u8, e: Edge, k: f64, points: []Pt) ?Spline {
     if (e.td != 21 or e.size < 144 or (e.size - 144) % 36 != 0 or e.off + e.size > stream.len) return null;
-    if (stream[e.off + 53] != 0) return null;
+    if (stream[e.off + 53] != 0 and stream[e.off + 53] != 0xff) return null;
     const n = (e.size - 144) / 36;
-    if (n < 3 or 5 * n + 1 > points.len) return null;
+    if (n < 3 or 5 * n + 6 > points.len) return null;
     if (std.mem.readInt(u16, stream[e.off + 142 ..][0..2], .little) != n) return null;
-    if (polylineClosed(stream, e.off, n)) return null;
+    const closed = polylineClosed(stream, e.off, n);
     var beziers: usize = 0;
     for (0..n) |i| {
-        if (i + 1 < n and vertexByte(stream, e.off, i, 16) & 0x80 == 0) return null;
+        if ((closed or i + 1 < n) and vertexByte(stream, e.off, i, 16) & 0x80 == 0) return null;
         switch (vertexByte(stream, e.off, i, 17)) {
             vt_corner, vt_arc => {},
             vt_bezier => {
-                if (i == 0 or i == n - 1) return null;
+                if (!closed and (i == 0 or i == n - 1)) return null;
                 beziers += 1;
             },
             else => return null,
         }
     }
     if (beziers == 0) return null;
+    // Chain vertex j is polyline vertex (r + j) mod n.
+    const r: usize = if (!closed) 0 else for (0..n) |i| {
+        if (vertexByte(stream, e.off, i, 17) == vt_corner) break i;
+    } else return null;
+    const nv = if (closed) n + 1 else n;
+    const Ty = struct {
+        s: []const u8,
+        off: usize,
+        n: usize,
+        r: usize,
+        pub fn at(c: @This(), j: usize) u8 {
+            return vertexByte(c.s, c.off, (c.r + j) % c.n, 17);
+        }
+    };
+    const ty: Ty = .{ .s = stream, .off = e.off, .n = n, .r = r };
 
     const top = coord(stream, e.off + 104);
     const left = coord(stream, e.off + 112);
     const bot = coord(stream, e.off + 120);
     const right = coord(stream, e.off + 128);
     const tol = 1e-6 * @max(1.0, @abs(right - left), @abs(top - bot)) + 1e-3;
-    const v = points[points.len - n ..];
-    for (v, 0..) |*p, i| {
-        const base = e.off + 144 + 36 * i;
+    const v = points[points.len - nv ..];
+    for (v, 0..) |*p, j| {
+        const base = e.off + 144 + 36 * ((r + j) % n);
         const y = coord(stream, base);
         const x = coord(stream, base + 8);
         if (x < @min(left, right) - tol or x > @max(left, right) + tol or
@@ -2512,20 +2686,20 @@ pub fn openPolylineSpline(stream: []const u8, e: Edge, k: f64, points: []Pt) ?Sp
     }.of;
     var m: usize = 1;
     points[0] = v[0];
-    for (1..n) |i| {
-        const t = vertexByte(stream, e.off, i, 17);
+    for (1..nv) |i| {
+        const t = ty.at(i);
         var span: ?[3]Pt = null;
         if (t == vt_bezier) {
-            const ta = vertexByte(stream, e.off, i - 1, 17);
-            const tb = vertexByte(stream, e.off, i + 1, 17);
+            const ta = ty.at(i - 1);
+            const tb = ty.at(i + 1);
             span = .{
                 if (ta == vt_corner) v[i - 1] else mid(v[i - 1], v[i]),
                 v[i],
                 if (tb == vt_corner) v[i + 1] else mid(v[i], v[i + 1]),
             };
-        } else if (t == vt_arc and i + 1 < n) {
-            const r = coord(stream, e.off + 144 + 36 * i + 20) * k;
-            if (arcFillet(v[i - 1], vertexByte(stream, e.off, i - 1, 17), v[i], r, v[i + 1], vertexByte(stream, e.off, i + 1, 17))) |f| {
+        } else if (t == vt_arc and i + 1 < nv) {
+            const rad = coord(stream, e.off + 144 + 36 * ((r + i) % n) + 20) * k;
+            if (arcFillet(v[i - 1], ty.at(i - 1), v[i], rad, v[i + 1], ty.at(i + 1))) |f| {
                 const q = f[0].bulge * f[0].bulge;
                 span = .{ f[0], .{ .x = v[i].x, .y = v[i].y, .bulge = (1 - q) / (1 + q) }, f[1] };
             }
@@ -2546,7 +2720,7 @@ pub fn openPolylineSpline(stream: []const u8, e: Edge, k: f64, points: []Pt) ?Sp
     while (j + 2 < m) : (j += 2) {
         if (!(std.math.hypot(points[j + 2].x - points[j].x, points[j + 2].y - points[j].y) > 0)) return null;
     }
-    return .{ .ctrl = points[0..m], .closed = false, .z = 0, .spans = true };
+    return .{ .ctrl = points[0..m], .closed = closed, .z = 0, .spans = true };
 }
 
 /// A `SPLINE` in the reference's encoding of a closed quadratic curve: planar (70 bit 8),
@@ -2621,35 +2795,36 @@ pub const circle_chords: usize = 64;
 /// The fill colour that makes the reference write a `WIPEOUT`: `u16` 0x0100, white.
 pub const mask_fill: u16 = 0x0100;
 
-/// Where `maskOutline` looks at a node. A reference masks white circles (td 6) and
-/// white polylines (td 21) inside blocks. The rosetta references of planar.circle.asym and
-/// planar.rrect.asym mask a white circle and a white rounded rectangle (td 13) in model space.
-/// `wall` is a block body under a wall (td68).
-pub const MaskScope = enum { model, block, wall };
-
 /// The outline of a node that the reference masks, in drawing units and closed by
 /// repeating the first vertex, or null. The node's own fill colour is the `u16` at `+0x58` and its own fill
 /// pattern is the `i32` at `+0x50`. The class record holds the same two at `+84` and
 /// `+90`. Flag 0x40 at `+0x24` takes the colour from the class and flag 0x80 takes the
 /// pattern. A class whose flags at `+80` hold 0x80 supplies both. Red boxes with colour
-/// 0x04ea and flags 0x07b8 are drawn by the reference as a red HATCH. The node's own pattern must also be 2, except under a wall. A dash style, a
+/// 0x04ea and flags 0x07b8 are drawn by the reference as a red HATCH. The pattern must be 2. A dash style, a
 /// negative value, counts as 2: the desk-visible plug-in of plugin.hidden_class holds 2 white
 /// boxes with own pattern -20, and the reference masks both. A node with fill pattern 0 has
 /// no fill, and the reference writes no WIPEOUT for it: a dashed box that takes fill pattern 0
-/// from its class is drawn as its dashed outline alone. The dash style
-/// 35 polygons with own pattern 0, flag 0x80 and class pattern 2 outside walls have no
-/// WIPEOUT at their outlines in the DWG they were imported from. 14 wall polygons with own
-/// pattern 0, flags 0x00c0 and class pattern 2 are all masked by their reference.
+/// from its class is drawn as its dashed outline alone. A line style that flag 0x80 takes
+/// from the class masks whatever the node's own line style is, in walls and outside them: 14
+/// wall polygons with own line style 0, flags 0x00c0 and class line style 2 are all masked by
+/// their reference. In the Vectorworks exports of two real plans, 91 white polygons, boxes and
+/// polylines outside walls with own line style 0, flag 0x80 and class line style 2 or a dash
+/// style each have a WIPEOUT at their outline. White
+/// circles (td 6) and polylines (td 21) are masked inside blocks, and the rosetta references
+/// of planar.circle.asym and planar.rrect.asym mask a white circle and a white rounded
+/// rectangle (td 13) in model space.
 /// A text (td10) is masked by its text frame, whose pattern is 0.
-/// With `colours`, any index whose RGB is FFFFFF masks too: 14 section-elevation line
-/// circles with fill 0x0105, white, are each masked by their reference.
+/// Any index whose RGB in `colours`, or else in the document colour table (`main.fill_table`), is
+/// FFFFFF masks too: 14 section-elevation line circles with fill 0x0105, white, are each masked
+/// by their reference, and so are 5 polylines with fill 0x0106, white in their document's table,
+/// in a group block of another document's default export.
 /// A node with own line style 0, its own fill pattern and fill pattern 1 takes both line style
 /// tests from `nodeLineStyle`. The 2 boxes of resource.class.attributes hold flags 0x38, line
 /// style 0 at `+0x50` and fill pattern 1, and the reference masks both. When `nodeLineStyle`
 /// gives 0 too, the node is masked with no line style test: building.window.free's td5 317307
 /// and 345740 hold line style 0, no class line style and fill pattern 1, and the match reference
 /// writes a WIPEOUT and no outline for each.
-pub fn maskOutline(stream: []const u8, e: Edge, k: f64, classes: *const std.AutoHashMap(u16, usize), where: MaskScope, colours: ?ColourTable, q: []Pt) ?[]Pt {
+pub fn maskOutline(stream: []const u8, e: Edge, k: f64, classes: *const std.AutoHashMap(u16, usize), colours: ?ColourTable, q: []Pt) ?[]Pt {
     if (holeContour(stream, e)) return null;
     switch (e.td) {
         3, 4, 5, 6, 10, 21, unsup_nodes.rbox_type => {},
@@ -2664,9 +2839,10 @@ pub fn maskOutline(stream: []const u8, e: Edge, k: f64, classes: *const std.Auto
         f.pattern = f.own_pattern;
         unlined = f.pattern == 0;
     }
-    if (f.colour != mask_fill and !(if (colours) |t| t.rgb(f.colour) == 0xFFFFFF else false)) return null;
-    if (e.td != 10 and !unlined and (!drawnLine(f.pattern) or (!drawnLine(f.own_pattern) and where != .wall))) return null;
+    if (f.colour != mask_fill and !(if (colours orelse main.fill_table) |t| t.rgb(f.colour) == 0xFFFFFF else false)) return null;
+    if (e.td != 10 and !unlined and !drawnLine(f.pattern)) return null;
     if (e.td != 10 and fillPattern(stream, e.off, classes) == 0) return null;
+    if (e.td != 10 and bitmapPattern(stream, e.off, classes)) return null;
     if (e.td == 5) {
         const n = polygonVertices(stream, e, k, q, true) orelse return null;
         q[n] = q[0];
@@ -3273,9 +3449,21 @@ pub fn foregroundFill(stream: []const u8, e: Edge) ?u16 {
     return std.mem.readInt(u16, stream[e.off + 0x56 ..][0..2], .little);
 }
 
-/// Whether `foregroundFill` is black: index 257, or a table colour of RGB 000000.
+/// The colour of a node's own one-colour fill: its `foregroundFill`, or under fill pattern 1 the
+/// background colour at `+0x58`. Null under flag 0x40 or 0x80, and for every other pattern.
+fn ownFill(stream: []const u8, e: Edge) ?u16 {
+    if (foregroundFill(stream, e)) |c| return c;
+    if (e.off + 0x68 > stream.len) return null;
+    if (std.mem.readInt(u16, stream[e.off + 0x24 ..][0..2], .little) & 0xc0 != 0) return null;
+    if (std.mem.readInt(i32, stream[e.off + 0x64 ..][0..4], .little) != 1) return null;
+    return std.mem.readInt(u16, stream[e.off + 0x58 ..][0..2], .little);
+}
+
+/// Whether `ownFill` is black: index 257, or a table colour of RGB 000000. The rosetta
+/// references fill every black or coloured fill of pattern 1 that they draw, 6 of 6. A sheet's
+/// reference writes such a black box as a SOLID.
 pub fn blackForeground(stream: []const u8, e: Edge) bool {
-    const c = foregroundFill(stream, e) orelse return false;
+    const c = ownFill(stream, e) orelse return false;
     if (c == solid_fill) return true;
     const t = main.fill_table orelse return false;
     return (t.rgb(c) orelse return false) == 0x000000;
@@ -3318,7 +3506,7 @@ pub fn hatchOutline(stream: []const u8, e: Edge, k: f64, classes: *const std.Aut
         return .{ .q = q[0 .. n + 1], .colour = black_fill };
     }
     if (e.td == 6 or e.td == 21) {
-        if (!solidFill(stream, e.off, classes)) return null;
+        if (!solidFill(stream, e.off, classes) and !bitmapPattern(stream, e.off, classes)) return null;
     } else if (e.td != 3 and e.td != 5) return null;
     const colour = hatchColour(stream, e, classes) orelse return null;
     if (e.td == 5) {
@@ -3330,6 +3518,19 @@ pub fn hatchOutline(stream: []const u8, e: Edge, k: f64, classes: *const std.Aut
     return .{ .q = outline, .colour = colour };
 }
 
+/// Whether the fill pattern of the node at `off` (`fillPattern`) is one of the bitmap patterns,
+/// 3 to 71. Vectorworks writes a white fill of such a pattern as a solid `HATCH` of colour 255,
+/// not as a `WIPEOUT`: on two plans, 3 polylines and boxes whose class gives pattern 43 and
+/// a box whose class gives pattern 50, while each of the 135 white fills that their references
+/// mask has pattern 1.
+pub fn bitmapPattern(stream: []const u8, off: usize, classes: *const std.AutoHashMap(u16, usize)) bool {
+    const p = fillPattern(stream, off, classes) orelse return false;
+    return p >= 3 and p <= 71;
+}
+
+/// The colour of a white `bitmapPattern` fill: group 62 255, white, with no true colour.
+pub const white_pattern_fill = FillColour{ .vw = mask_fill, .aci = 255, .rgb = 0xFFFFFF };
+
 /// The fill of a node that `hatchOutline` or `splineHatch` writes: null when the node has no
 /// solid colour fill, `.{ null }` when its colour is outside `fill_colours`. The pattern is 2
 /// from the node, or from its class through flag 0x80. A box with own pattern 0, flags
@@ -3338,6 +3539,17 @@ pub fn hatchOutline(stream: []const u8, e: Edge, k: f64, classes: *const std.Aut
 /// SOLID `HATCH` for each such box and polygon.
 pub fn hatchColour(stream: []const u8, e: Edge, classes: *const std.AutoHashMap(u16, usize)) ??FillColour {
     const f = nodeFill(stream, e, classes) orelse return null;
+    // Fill pattern 0 draws no fill. The pattern the app reports is the node's +0x64, or the
+    // class record's +96 when `nodeFill` takes the pattern from the class. A reference writes a
+    // closed curve of pattern 2 at +0x50 and 0 at +0x64 as its SPLINE alone.
+    const shown: ?i32 = if (f.class_pattern) cp: {
+        const co = classes.get(std.mem.readInt(u16, stream[e.off + 0x20 ..][0..2], .little)) orelse break :cp null;
+        if (co + 100 > stream.len) break :cp null;
+        break :cp std.mem.readInt(i32, stream[co + 96 ..][0..4], .little);
+    } else fillPattern(stream, e.off, classes);
+    if (shown == 0) return null;
+    if (bitmapPattern(stream, e.off, classes) and (f.colour == mask_fill or if (main.fill_table) |t| t.rgb(f.colour) == 0xFFFFFF else false))
+        return @as(?FillColour, white_pattern_fill);
     if (f.colour == mask_fill or f.colour == solid_fill or f.pattern != 2 or (f.own_pattern != 2 and !f.class_pattern)) return null;
     for (fill_colours) |c| {
         if (c.vw == f.colour) return @as(?FillColour, c);
@@ -3350,11 +3562,32 @@ pub fn hatchColour(stream: []const u8, e: Edge, classes: *const std.AutoHashMap(
 /// closed quadratic curve at 8 points per span, to 7.5e-9 m.
 const spline_hatch_samples = 8;
 
-/// The outline of a closed `bezierSpline` curve, sampled at `spline_hatch_samples` equal
-/// parameter steps per knot span from its first control point, and closed by repeating
-/// that point. Null when the curve is open or `q` is too small.
+/// The outline of a closed `bezierSpline` or `polylineSpanSpline` curve, sampled at
+/// `spline_hatch_samples` equal parameter steps per knot span (per span of a chain of spans)
+/// from its first control point, and closed by repeating that point. Null when the curve is
+/// open or `q` is too small.
 pub fn splineHatch(sp: Spline, q: []Pt) ?[]Pt {
     if (!sp.closed) return null;
+    if (sp.spans) {
+        // Span j is the rational quadratic of control points 2j, 2j + 1 and 2j + 2, with the
+        // middle one's weight in its bulge.
+        const ns = (sp.ctrl.len - 1) / 2;
+        const n = spline_hatch_samples * ns;
+        if (n + 1 > q.len) return null;
+        for (0..ns) |j| for (0..spline_hatch_samples) |i| {
+            const t = @as(f64, @floatFromInt(i)) / spline_hatch_samples;
+            const a = sp.ctrl[2 * j];
+            const b = sp.ctrl[2 * j + 1];
+            const c = sp.ctrl[2 * j + 2];
+            const wa = (1 - t) * (1 - t);
+            const wb = 2 * t * (1 - t) * b.bulge;
+            const wc = t * t;
+            const d = wa + wb + wc;
+            q[j * spline_hatch_samples + i] = .{ .x = (wa * a.x + wb * b.x + wc * c.x) / d, .y = (wa * a.y + wb * b.y + wc * c.y) / d };
+        };
+        q[n] = q[0];
+        return q[0 .. n + 1];
+    }
     const spans = sp.ctrl.len - 2;
     const n = spline_hatch_samples * spans;
     if (n + 1 > q.len) return null;
@@ -3460,8 +3693,10 @@ test "textFrame: a rotated right-aligned frame is centred on the header box" {
 pub fn fillOutline(stream: []const u8, e: Edge, k: f64, q: []Pt) ?[]Pt {
     var n: usize = 0;
     switch (e.td) {
+        // A box in a tilted frame has no outline in the plan. `emitBlockHatch` fills it in the
+        // frame's plane (`boxPlane`).
         3 => {
-            if (e.size != 188 or !boxCorners(stream, e.off, k, q[0..4])) return null;
+            if (e.size != 188 or e.frame_at != 0 or !boxCorners(stream, e.off, k, q[0..4])) return null;
             n = 4;
         },
         5 => n = polygonVertices(stream, e, k, q, false) orelse return null,
@@ -3518,6 +3753,12 @@ pub fn fillOutline(stream: []const u8, e: Edge, k: f64, q: []Pt) ?[]Pt {
     return q[0 .. n + 1];
 }
 
+/// The closed outline of a hole (`OwnedPolygons`): `fillOutline` for corner vertices, and
+/// `curveOutline`'s chords for curved ones, as the mask of a polygon reads its own outline.
+pub fn holeRing(stream: []const u8, e: Edge, k: f64, q: []Pt) ?[]Pt {
+    return fillOutline(stream, e, k, q) orelse curveOutline(stream, e, k, q);
+}
+
 /// The chords of each curved piece of a polyline's `WIPEOUT` outline.
 const curve_chords: usize = 8;
 
@@ -3533,7 +3774,12 @@ const curve_chords: usize = 8;
 /// steps. Its start point is not written, so the outline goes straight from an arc fillet to
 /// the first step. An arc vertex is its `arcFillet` arc at `curve_chords` equal angle steps.
 /// planar.arc.asym holds 67 clip vertices and planar.polyline.asym 20, both to 7e-7.
-/// No reference holds a masked cubic or radius vertex.
+/// A radius vertex, between two corners, is the arc through it from the corner before to the
+/// corner after, as `polylineArcs` writes it. The arc is split into equal pieces of at most 90
+/// degrees, and each piece gives the `curve_chords - 1` points inside it at equal angle steps;
+/// the corners are the arc's ends. In one document's reference, 48 of the 55 clips of white
+/// polylines with such arcs hold these points, to 1e-4 of the clip's size once repeated points
+/// are merged. No reference holds a masked cubic vertex.
 fn curveOutline(stream: []const u8, e: Edge, k: f64, q: []Pt) ?[]Pt {
     var m: usize = 0;
     switch (e.td) {
@@ -3551,18 +3797,25 @@ fn curveOutline(stream: []const u8, e: Edge, k: f64, q: []Pt) ?[]Pt {
         21 => {
             if (e.size < 144 or (e.size - 144) % 36 != 0 or e.off + e.size > stream.len) return null;
             const n = (e.size - 144) / 36;
-            if (n < 3 or (curve_chords + 1) * n + 1 > q.len) return null;
+            if (n < 3) return null;
             const closed = polylineClosed(stream, e.off, n);
             var curved = false;
+            var radius: usize = 0;
             for (0..n) |i| switch (vertexByte(stream, e.off, i, 17)) {
                 vt_corner => {},
-                vt_bezier, vt_arc => {
+                vt_bezier, vt_arc, vt_radius => |t| {
                     if (!closed and (i == 0 or i == n - 1)) return null;
+                    if (t == vt_radius) {
+                        if (vertexByte(stream, e.off, (i + n - 1) % n, 17) != vt_corner or vertexByte(stream, e.off, (i + 1) % n, 17) != vt_corner) return null;
+                        radius += 1;
+                    }
                     curved = true;
                 },
                 else => return null,
             };
             if (!curved) return null;
+            // A radius arc of up to 360 degrees is 4 pieces of `curve_chords - 1` points.
+            if ((curve_chords + 1) * n + 4 * curve_chords * radius + 1 > q.len) return null;
             const at = struct {
                 pub fn v(s: []const u8, off: usize, i: usize, scale: f64) Pt {
                     const base = off + 144 + 36 * i;
@@ -3606,6 +3859,25 @@ fn curveOutline(stream: []const u8, e: Edge, k: f64, q: []Pt) ?[]Pt {
                             m = pushPoint(q, m, .{ .x = c.x + rr * @cos(t), .y = c.y + rr * @sin(t) });
                         }
                         m = pushPoint(q, m, f[1]);
+                    },
+                    vt_radius => {
+                        const bulge = arcBulge(a, v, b);
+                        if (bulge == 0) continue;
+                        const dx = b.x - a.x;
+                        const dy = b.y - a.y;
+                        const h = (1 - bulge * bulge) / (4 * bulge);
+                        const c = Pt{ .x = (a.x + b.x) / 2 - dy * h, .y = (a.y + b.y) / 2 + dx * h };
+                        const rr = std.math.hypot(a.x - c.x, a.y - c.y);
+                        const a0 = std.math.atan2(a.y - c.y, a.x - c.x);
+                        const sweep = 4 * std.math.atan(bulge);
+                        const pieces = @max(1, @ceil(@abs(sweep) / (std.math.pi / 2.0) - 1e-9));
+                        var piece: f64 = 0;
+                        while (piece < pieces) : (piece += 1) {
+                            for (1..curve_chords) |j| {
+                                const t = a0 + sweep * (piece + @as(f64, @floatFromInt(j)) / curve_chords) / pieces;
+                                m = pushPoint(q, m, .{ .x = c.x + rr * @cos(t), .y = c.y + rr * @sin(t) });
+                            }
+                        }
                     },
                     else => m = pushPoint(q, m, v),
                 }
@@ -3684,12 +3956,19 @@ pub fn emitHatch(w: anytype, layer: []const u8, q: []const Pt, z: f64, c: FillCo
 /// `emitHatch` with one more boundary path per outline in `holes`, flag 0 after the external
 /// path. Hatch style 0 (group 75) fills by odd parity, so each such path is a hole.
 pub fn emitHatchHoles(w: anytype, layer: []const u8, q: []const Pt, holes: []const []const Pt, z: f64, c: FillColour, gen: *HandleGen, owner: u32) !void {
+    try emitHatchIn(w, layer, q, holes, .{ .v = z }, c, gen, owner);
+}
+
+/// `emitHatchHoles` in the OCS of extrusion `z.n` at elevation `z.v`.
+pub fn emitHatchIn(w: anytype, layer: []const u8, q: []const Pt, holes: []const []const Pt, z: Z, c: FillColour, gen: *HandleGen, owner: u32) !void {
     try w.print("0\nHATCH\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n6\nByLayer\n370\n-3\n62\n{d}\n", .{ gen.take(), owner, layer, c.aci });
     // ByBlock (62 0) takes the colour of the INSERT, so it writes no true colour: group 420 would
-    // override it with black, as the arrows of every dimension were drawn before.
-    if (c.aci != 0) try w.print("420\n{d}\n", .{c.rgb});
-    try w.print("100\nAcDbHatch\n10\n0.0\n20\n0.0\n30\n{d:.6}\n210\n0.0\n220\n0.0\n230\n1.0\n2\nSOLID\n70\n1\n71\n0\n" ++
-        "91\n{d}\n92\n1\n", .{ z, holes.len + 1 });
+    // override it with black, as the arrows of every dimension were drawn before. White (62 255)
+    // writes none either, as the references write a white HATCH.
+    if (c.aci != 0 and c.aci != 255) try w.print("420\n{d}\n", .{c.rgb});
+    try w.print("100\nAcDbHatch\n10\n0.0\n20\n0.0\n30\n{d:.6}\n", .{z.v});
+    try writeExtrusion(w, z.n orelse .{ 0, 0, 1 });
+    try w.print("2\nSOLID\n70\n1\n71\n0\n91\n{d}\n92\n1\n", .{holes.len + 1});
     try hatchPath(w, q);
     for (holes) |h| {
         try w.writeAll("92\n0\n");
@@ -3704,7 +3983,7 @@ pub fn emitHatchHoles(w: anytype, layer: []const u8, q: []const Pt, holes: []con
 /// start.
 pub fn emitPieHatch(w: anytype, layer: []const u8, a: Arc, z: f64, c: FillColour, gen: *HandleGen, owner: u32) !void {
     try w.print("0\nHATCH\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n6\nByLayer\n370\n-3\n62\n{d}\n", .{ gen.take(), owner, layer, c.aci });
-    if (c.aci != 0) try w.print("420\n{d}\n", .{c.rgb});
+    if (c.aci != 0 and c.aci != 255) try w.print("420\n{d}\n", .{c.rgb});
     const sweep = @mod(a.end - a.start, 360.0);
     const s = std.math.degreesToRadians(a.start);
     const t = std.math.degreesToRadians(a.start + sweep);
@@ -3724,6 +4003,14 @@ pub fn hatchPath(w: anytype, q: []const Pt) !void {
     try w.print("93\n{d}\n", .{hatchEdges(q)});
     for (q[0 .. q.len - 1], q[1..]) |a, b| {
         if (a.x == b.x and a.y == b.y) continue;
+        // A bulge is an arc edge. Clockwise (73 0), its angles are measured clockwise from +x,
+        // as the references write a quarter ring's inner arc: 360 to 450 for 0 to -90 degrees.
+        if (a.bulge != 0) if (bulgeArc(a, b)) |c| {
+            const sweep = @mod(c.end - c.start, 360.0);
+            const from = if (a.bulge > 0) c.start else 360.0 - c.end;
+            try w.print("72\n2\n10\n{d:.9}\n20\n{d:.9}\n40\n{d:.9}\n50\n{d:.9}\n51\n{d:.9}\n73\n{d}\n", .{ c.cx, c.cy, c.r, from, from + sweep, @intFromBool(a.bulge > 0) });
+            continue;
+        };
         try w.print("72\n1\n10\n{d:.9}\n20\n{d:.9}\n11\n{d:.9}\n21\n{d:.9}\n", .{ a.x, a.y, b.x, b.y });
     }
     try w.writeAll("97\n0\n");
@@ -3907,9 +4194,7 @@ pub const crop_points = 64;
 /// every other crop.
 pub fn cropCircle(stream: []const u8, tree: *const Tree, paint: u32) ?struct { group: u32, arc: Arc } {
     const rec = tree.next_sibling[paint];
-    if (rec == Tree.no_node or tree.td[rec] != 76) return null;
-    const ro = tree.off[rec];
-    if (ro + 90 > stream.len or !std.mem.eql(u8, stream[ro + 80 ..][0..4], "TDMD") or !std.mem.eql(u8, stream[ro + 86 ..][0..4], "niap")) return null;
+    if (!niapRecord(stream, tree, rec)) return null;
     const g = tree.next_sibling[rec];
     if (g == Tree.no_node or tree.td[g] != 11) return null;
     var arc: ?Arc = null;
@@ -3935,6 +4220,54 @@ pub fn cropPoint(a: Arc, i: usize) [2]f64 {
     return .{ a.cx + a.r * @cos(t), a.cy + a.r * @sin(t) };
 }
 
+/// Whether tree node `i` is a td76 `niap` record.
+fn niapRecord(stream: []const u8, tree: *const Tree, i: u32) bool {
+    if (i == Tree.no_node or tree.td[i] != 76) return false;
+    const o = tree.off[i];
+    return o + 90 <= stream.len and std.mem.eql(u8, stream[o + 80 ..][0..4], "TDMD") and std.mem.eql(u8, stream[o + 86 ..][0..4], "niap");
+}
+
+/// The IMAGE clip of the td14 at tree index `paint` whose crop is a box: its 4 corners in
+/// pixels, from the corner of least column and row along the row first, and the first again,
+/// as Vectorworks clips the cropped images of a sheet and its title block. The crop is a td11
+/// group next to the td14 and its td76 `niap` record, in either order. The group holds one
+/// td3 box, in the image's own (u, v) as the circle of `cropCircle`, beside td76 and td101
+/// records. Null for every other crop and for a box turned in the image.
+pub fn cropBox(stream: []const u8, tree: *const Tree, paint: u32, pl: unsup_nodes.PaintPlacement, px: [2]u32) ?[5][2]f64 {
+    const a = tree.next_sibling[paint];
+    if (a == Tree.no_node) return null;
+    const g = if (niapRecord(stream, tree, a)) tree.next_sibling[a] else if (tree.td[a] == 11 and niapRecord(stream, tree, tree.next_sibling[a])) a else return null;
+    if (g == Tree.no_node or tree.td[g] != 11) return null;
+    var box: ?[4]Pt = null;
+    var it = tree.children(g);
+    while (it.next_()) |j| switch (tree.td[j]) {
+        0, 76, 101 => {},
+        3 => {
+            if (box != null or tree.off[j] + 188 > stream.len) return null;
+            var q: [4]Pt = undefined;
+            if (!boxCorners(stream, tree.off[j], 1, &q)) return null;
+            box = q;
+        },
+        else => return null,
+    };
+    const q = box orelse return null;
+    var lo = [2]f64{ std.math.inf(f64), std.math.inf(f64) };
+    var hi = [2]f64{ -std.math.inf(f64), -std.math.inf(f64) };
+    for (q) |c| {
+        const p = cropPixel(pl, px, .{ c.x, c.y });
+        if (!std.math.isFinite(p[0]) or !std.math.isFinite(p[1])) return null;
+        lo = .{ @min(lo[0], p[0]), @min(lo[1], p[1]) };
+        hi = .{ @max(hi[0], p[0]), @max(hi[1], p[1]) };
+    }
+    // A box along the image axes has every corner on its pixel bounds.
+    const tol = 1e-6 * @max(hi[0] - lo[0], hi[1] - lo[1]);
+    for (q) |c| {
+        const p = cropPixel(pl, px, .{ c.x, c.y });
+        if (@min(@abs(p[0] - lo[0]), @abs(p[0] - hi[0])) > tol or @min(@abs(p[1] - lo[1]), @abs(p[1] - hi[1])) > tol) return null;
+    }
+    return .{ lo, .{ hi[0], lo[1] }, hi, .{ lo[0], hi[1] }, lo };
+}
+
 /// The image point `q` in (u, v) as a clip point of an image of `px` pixels. Pixel centres
 /// count from 0 at the left and from 0 at the bottom row.
 pub fn cropPixel(pl: unsup_nodes.PaintPlacement, px: [2]u32, q: [2]f64) [2]f64 {
@@ -3957,6 +4290,52 @@ test "cropPoint and cropPixel: the first outline vertex and clip point of annota
     try std.testing.expectApproxEqAbs(-0.0889763779527533, p[1], 1e-9);
     const q1 = cropPoint(a, 1);
     try std.testing.expect(q1[1] < q[1]);
+}
+
+/// A td14, its td76 `niap` record and its crop group with one td3 box from (u, v) `lo`
+/// along the direction `d` for `l` by `l2`, the group before the record when
+/// `group_first`. The tree index of the td14 is `c.tree.by_off.get(paint)`.
+fn testCropStream(c: *TestCensus, group_first: bool, lo: [2]f64, d: [2]f64, l: [2]f64) !usize {
+    _ = try c.layer(1, 1);
+    const paint = try c.s.node(256, 14);
+    var i: usize = 0;
+    while (i < 2) : (i += 1) {
+        if ((i == 0) != group_first) {
+            const rec = try c.s.node(96, 76);
+            @memcpy(c.s.buf.items[rec + 80 ..][0..4], "TDMD");
+            @memcpy(c.s.buf.items[rec + 86 ..][0..4], "niap");
+        } else {
+            _ = try c.s.node(256, 11);
+            const b = try c.s.node(188, 3);
+            const hi = [2]f64{ lo[0] + l[0] * d[0] - l[1] * d[1], lo[1] + l[0] * d[1] + l[1] * d[0] };
+            for ([_]f64{ @max(lo[1], hi[1]), @min(lo[0], hi[0]), @min(lo[1], hi[1]), @max(lo[0], hi[0]), lo[1], lo[0], d[1], d[0], l[0], l[1] }, [_]usize{ 104, 112, 120, 128, 140, 148, 156, 164, 172, 180 }) |v, at| c.s.put(b + at, v);
+            try c.s.end();
+        }
+    }
+    try c.finish(16, &.{});
+    return paint;
+}
+
+test "cropBox: a box crop in either order beside its niap record is a 5-point pixel clip from its least column and row, and a turned box is none" {
+    const pl = unsup_nodes.PaintPlacement{ .rot = .{ 1, 0, 0, 0, 1, 0, 0, 0, 1 }, .origin = .{ -237.82161452774233, 19.107788782755527 }, .width = 405.69444444444446, .height = 299.8611111111111, .rect_dev = 0, .rect_inside = true };
+    const px = [2]u32{ 23, 17 };
+    const a0 = cropPixel(pl, px, .{ 40, -250 });
+    const a1 = cropPixel(pl, px, .{ 340, -100 });
+    const want = [5][2]f64{ .{ a0[0], a1[1] }, .{ a1[0], a1[1] }, .{ a1[0], a0[1] }, .{ a0[0], a0[1] }, .{ a0[0], a1[1] } };
+    for ([_]bool{ false, true }) |group_first| {
+        var c = TestCensus.init();
+        defer c.deinit();
+        const paint = try testCropStream(&c, group_first, .{ 40, -250 }, .{ 1, 0 }, .{ 300, 150 });
+        const clip = cropBox(c.s.buf.items, &c.tree, c.tree.by_off.get(paint).?, pl, px) orelse return error.TestUnexpectedResult;
+        for (want, clip) |p, q| {
+            try std.testing.expectApproxEqAbs(p[0], q[0], 1e-9);
+            try std.testing.expectApproxEqAbs(p[1], q[1], 1e-9);
+        }
+    }
+    var c = TestCensus.init();
+    defer c.deinit();
+    const paint = try testCropStream(&c, false, .{ 40, -250 }, .{ std.math.sqrt1_2, std.math.sqrt1_2 }, .{ 100, 100 });
+    try std.testing.expect(cropBox(c.s.buf.items, &c.tree, c.tree.by_off.get(paint).?, pl, px) == null);
 }
 
 test "Images.def: a raster file is created once, reused with equal bytes, and declined with other bytes" {
@@ -4193,6 +4572,74 @@ pub fn prismFromLattice(gpa: Allocator, stream: []const u8, off: usize, lo: usiz
     }
     // The callers free `v`, so it is returned at the length it is allocated at.
     return .{ .v = if (2 * kept == n) v else try gpa.realloc(v, 2 * kept), .cols = kept };
+}
+
+/// The faces of the ring meshes stored under the sweep (td34) at `off`, for a sweep with no
+/// CSG result. Each `42` lattice with more than two rows is one mesh: a column is a vertex of
+/// the profile and a row is one turn, with point (c, r) at `lo + 114 + 24 (c · rows + r)` as in
+/// `prismFromLattice`. A cell joins columns c, c + 1 and rows r, r + 1. The last column joins
+/// the first only when the profile (td21) before the lattice is closed (`polylineClosed`).
+/// The points are placed by the owner's matrix at `+204` as `Mᵀ` and its translation at `+276`,
+/// scaled by `k`, as `prismFromLattice` places them. A cell with 3 distinct corners repeats its
+/// third as its fourth; a cell with fewer has no area and is left out. Vectorworks writes the
+/// cells of plugin.combined.02's rivet as 3DFACEs on the same 649 points. Null when the owner has
+/// no such lattice or a lattice's size does not hold.
+pub fn sweepLatticeCells(gpa: Allocator, stream: []const u8, tree: *const Tree, off: usize, k: f64) !?[][4][3]f64 {
+    const idx = tree.by_off.get(off) orelse return null;
+    if (off + 300 > stream.len) return null;
+    var m: [9]f64 = undefined;
+    for (&m, 0..) |*x, i| x.* = coord(stream, off + 204 + 8 * i);
+    const t = [3]f64{ coord(stream, off + 276), coord(stream, off + 284), coord(stream, off + 292) };
+    var cells: std.ArrayList([4][3]f64) = .empty;
+    errdefer cells.deinit(gpa);
+    var closed = false;
+    var children = tree.children(idx);
+    while (children.next_()) |ci| {
+        const lo = tree.off[ci];
+        if (tree.td[ci] == 21) {
+            const size = std.mem.readInt(u32, stream[lo..][0..4], .little);
+            closed = size >= 144 + 36 and (size - 144) % 36 == 0 and polylineClosed(stream, lo, (size - 144) / 36);
+            continue;
+        }
+        if (tree.td[ci] != lattice_node or lo + 114 > stream.len) continue;
+        const size = std.mem.readInt(u32, stream[lo..][0..4], .little);
+        const cols: usize = std.mem.readInt(u16, stream[lo + 108 ..][0..2], .little);
+        const rows: usize = std.mem.readInt(u16, stream[lo + 110 ..][0..2], .little);
+        const n: usize = std.mem.readInt(u16, stream[lo + 112 ..][0..2], .little);
+        if (rows <= 2) continue;
+        if (cols < 2 or n != cols * rows or size != 114 + 24 * n or lo + size > stream.len) {
+            cells.deinit(gpa);
+            return null;
+        }
+        const pts = try gpa.alloc([3]f64, n);
+        defer gpa.free(pts);
+        for (pts, 0..) |*o, j| {
+            const p = lo + 114 + 24 * j;
+            const q = [3]f64{ coord(stream, p), coord(stream, p + 8), coord(stream, p + 16) };
+            for (0..3) |i| o[i] = k * (m[i] * q[0] + m[3 + i] * q[1] + m[6 + i] * q[2] + t[i]);
+        }
+        const bands = if (closed) cols else cols - 1;
+        for (0..bands) |c| for (0..rows - 1) |r| {
+            const c1 = (c + 1) % cols;
+            const q = [4][3]f64{ pts[c * rows + r], pts[c1 * rows + r], pts[c1 * rows + r + 1], pts[c * rows + r + 1] };
+            var d: [4][3]f64 = undefined;
+            var nd: usize = 0;
+            for (q) |p| {
+                if (nd > 0 and dist3(p, d[nd - 1]) < 1e-9) continue;
+                d[nd] = p;
+                nd += 1;
+            }
+            if (nd > 1 and dist3(d[0], d[nd - 1]) < 1e-9) nd -= 1;
+            if (nd < 3) continue;
+            if (nd == 3) d[3] = d[2];
+            try cells.append(gpa, d);
+        };
+    }
+    if (cells.items.len == 0) {
+        cells.deinit(gpa);
+        return null;
+    }
+    return try cells.toOwnedSlice(gpa);
 }
 
 /// What `extrudeSab` makes of an extrusion: one body per shell, nothing to gain, or the reason
@@ -6104,6 +6551,9 @@ pub const SabBody = struct {
     faces: []const Face,
     /// The first face of each lump after the first, increasing.
     lumps: []const usize = &.{},
+    /// A face is a whole horn torus, its major radius equal to its minor (solid.sweep.circle).
+    /// The acis-off export writes such a body's faces where its wire sections are missing.
+    horn: bool = false,
     loops: []const Loop,
     coedges: []const Coedge,
     edges: []const Bedge,
@@ -6721,6 +7171,14 @@ const xt_base = [_]struct { u16, []const u8 }{
     .{ 128, "f[]" },
     .{ 127, "n[]" },
     .{ 135, "u p" },
+    // The helical forms of a B-surface (163, after SURFACE_DATA) and of a B-curve (184, after
+    // CURVE_DATA), which the 2006 reference does not list: axis point, axis direction, (184: a
+    // point on the helix,) hand, turns [start, end], pitch, (163: a null real,) tolerance.
+    // The streams write them with the base flag and no description. On plugin.combined.07's
+    // springs and worm the pitch times the turns is the coil length, and the 184 points lie on
+    // the thread radii.
+    .{ 163, "v v c f f f f f" },
+    .{ 184, "v v v c f f f f" },
     .{ 38, "d p p p p p c p[2] p p p" },
     .{ 40, "f f d f f f[2] h[]" },
     .{ 41, "c h[]" },
@@ -6867,6 +7325,13 @@ pub const Xt = struct {
     }
 
     pub fn parse(arena: Allocator, b: []const u8) !Xt {
+        var last: ?u16 = null;
+        return parseNoting(arena, b, &last);
+    }
+
+    /// `parse`, setting `last` to the type of the node it is reading, so a refused stream
+    /// names the node type it stopped at.
+    pub fn parseNoting(arena: Allocator, b: []const u8, last: *?u16) !Xt {
         var x = Xt{ .b = b, .layout = try arena.alloc(?Layout, max_type) };
         @memset(x.layout, null);
         var base: [max_type]?[]const u8 = @splat(null);
@@ -6892,6 +7357,7 @@ pub const Xt = struct {
             }
             if (ts < 0 or ts >= max_type) return error.XtBad;
             const t: u16 = @intCast(ts);
+            last.* = t;
             if (x.layout[t] == null) x.layout[t] = try x.readLayout(arena, base[t]);
             const lay = x.layout[t].?;
             const var_len = lay.fields.len > 0 and lay.fields[lay.fields.len - 1].n == xt_var;
@@ -6931,6 +7397,9 @@ pub const Xt = struct {
         const map = try arena.alloc(?u16, base_fields.items.len);
         @memset(map, null);
         const flag = try x.byte();
+        // 0xFF on a type the base does not know: its fields are unknown, so the rest of the
+        // stream cannot be read.
+        if (codes == null and flag == 0xFF) return error.XtBad;
         if (codes == null) {
             _ = try x.str();
             _ = try x.str();
@@ -7504,6 +7973,23 @@ pub fn readWireSections(gpa: Allocator, stream: []const u8, ro: usize, k: f64, w
     return .{ .pts = pts, .lines = try lines.toOwnedSlice(gpa), .edges = edges, .t = t };
 }
 
+/// The node type at which `Xt.parse` refuses the XT body of the CSG result of the tree at
+/// `off`, or null when it reads the body, the stopping type is unknown or there is no body.
+pub fn csgXtStop(gpa: Allocator, stream: []const u8, tree: *const Tree, off: usize) !?u16 {
+    const ro = csgResult(tree, off) orelse return null;
+    const dir = csgDirectory(stream, ro) catch return null;
+    const xt0 = dir.at[19] orelse return null;
+    if (xt0 > dir.node_end) return null;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    var last: ?u16 = null;
+    _ = Xt.parseNoting(arena_state.allocator(), stream[xt0..dir.node_end], &last) catch |e| switch (e) {
+        error.OutOfMemory => return e,
+        else => return last,
+    };
+    return null;
+}
+
 /// The count of EDGE nodes in an XT stream, or null for a stream `Xt.parse` refuses.
 fn xtEdgeCount(gpa: Allocator, b: []const u8) !?usize {
     var arena_state = std.heap.ArenaAllocator.init(gpa);
@@ -7913,6 +8399,31 @@ test "ColourTable: the CMYK of 288 and 6373 give the reference RGB, and in match
     try std.testing.expectEqual(@as(?FillColour, null), hatchColour(&box, be, &own_class).?);
 }
 
+test "hatchColour: a node of shown fill pattern 0, its own or its class's, has no HATCH fill" {
+    var classes = std.AutoHashMap(u16, usize).init(std.testing.allocator);
+    defer classes.deinit();
+    try classes.put(0, 0);
+    // The node is its own class record, of class 0, at offset 0.
+    var node = [_]u8{0} ** 0x68;
+    const e: Edge = .{ .owner = 0, .off = 0, .td = 21, .size = node.len };
+    std.mem.writeInt(i32, node[0x50..0x54], 2, .little);
+    std.mem.writeInt(u16, node[0x58..0x5a], 0x04e8, .little);
+    std.mem.writeInt(i32, node[0x64..0x68], 1, .little);
+    try std.testing.expectEqual(@as(u8, 63), hatchColour(&node, e, &classes).?.?.aci);
+    std.mem.writeInt(i32, node[0x64..0x68], 0, .little);
+    try std.testing.expectEqual(@as(??FillColour, null), hatchColour(&node, e, &classes));
+    // A forced class (+80 bit 0x80) gives its pattern 2, colour and shown pattern (+96), whatever
+    // the node's +0x64.
+    node[80] = 0x80;
+    std.mem.writeInt(i32, node[90..94], 2, .little);
+    std.mem.writeInt(u16, node[84..86], 0x04e8, .little);
+    std.mem.writeInt(i32, node[96..100], 1, .little);
+    try std.testing.expectEqual(@as(u8, 63), hatchColour(&node, e, &classes).?.?.aci);
+    std.mem.writeInt(i32, node[96..100], 0, .little);
+    std.mem.writeInt(i32, node[0x64..0x68], 1, .little);
+    try std.testing.expectEqual(@as(??FillColour, null), hatchColour(&node, e, &classes));
+}
+
 test "nearestAci: the reference grays and hues" {
     for ([_]struct { rgb: u24, aci: u8 }{
         .{ .rgb = 0x888888, .aci = 252 },
@@ -8186,7 +8697,7 @@ test "bezierSpline: an elliptical arc drops its centre vertex and becomes an ope
     try std.testing.expect(bezierSpline(&s, null, e, 1, &pts) == null);
 }
 
-test "openPolylineSpline: corner, arc, bezier, corner, corner gives the curve of the reference SPLINE" {
+test "polylineSpanSpline: corner, arc, bezier, corner, corner gives the curve of the reference SPLINE" {
     // planar.polyline.asym's td21 in mm, (x, y). The arc vertex stores radius 7.5 at +20.
     const xy = [_][2]f64{ .{ 5.5, 3.25 }, .{ 44, 9.75 }, .{ 38.25, 31 }, .{ 12.75, 24.5 }, .{ -2.5, 14 } };
     const types = [_]u8{ vt_corner, vt_arc, vt_bezier, vt_corner, vt_corner };
@@ -8204,10 +8715,10 @@ test "openPolylineSpline: corner, arc, bezier, corner, corner gives the curve of
         s[b + 17] = types[i];
     }
     std.mem.writeInt(u64, s[144 + 36 + 20 ..][0..8], @bitCast(@as(f64, 7.5)), .little);
-    var pts: [5 * n + 1]Pt = undefined;
+    var pts: [5 * n + 6]Pt = undefined;
     const e = Edge{ .owner = 0, .off = 0, .td = 21, .size = 144 + 36 * n };
     try std.testing.expect(bezierSpline(&s, null, e, 1, &pts) == null);
-    const sp = openPolylineSpline(&s, e, 1, &pts).?;
+    const sp = polylineSpanSpline(&s, e, 1, &pts).?;
     // The reference's control points, with (41.125, 20.375) added after its 6th: the midpoint
     // of the arc and bezier vertices, where the line from the arc meets the bezier span. The
     // reference's 6th lies on that line where its single knot puts it.
@@ -8251,11 +8762,63 @@ test "openPolylineSpline: corner, arc, bezier, corner, corner gives the curve of
 
     // A bezier vertex at an end has no neighbour on one side.
     s[144 + 36 * 4 + 17] = vt_bezier;
-    try std.testing.expect(openPolylineSpline(&s, e, 1, &pts) == null);
+    try std.testing.expect(polylineSpanSpline(&s, e, 1, &pts) == null);
     s[144 + 36 * 4 + 17] = vt_corner;
     // A polyline with no bezier vertex keeps its bulges.
     s[144 + 36 * 2 + 17] = vt_corner;
-    try std.testing.expect(openPolylineSpline(&s, e, 1, &pts) == null);
+    try std.testing.expect(polylineSpanSpline(&s, e, 1, &pts) == null);
+}
+
+test "polylineSpanSpline: a closed polyline of 3 corners and a bezier vertex is a closed chain from its first corner" {
+    // A square of side 20 mm, (x, y), whose corner at the origin is a bezier vertex. Byte +53 is
+    // 0xff, as on the nodes of this form in a group.
+    const xy = [_][2]f64{ .{ 0, 0 }, .{ 20, 0 }, .{ 20, 20 }, .{ 0, 20 } };
+    const types = [_]u8{ vt_bezier, vt_corner, vt_corner, vt_corner };
+    const n = xy.len;
+    var s = [_]u8{0} ** (144 + 36 * n);
+    s[25] = 21;
+    s[53] = 0xff;
+    std.mem.writeInt(u16, s[142..144], n, .little);
+    const box = [4]f64{ 20, 0, 0, 20 };
+    for (box, 0..) |v, j| std.mem.writeInt(u64, s[104 + 8 * j ..][0..8], @bitCast(v), .little);
+    for (xy, 0..) |v, i| {
+        const b = 144 + 36 * i;
+        std.mem.writeInt(u64, s[b..][0..8], @bitCast(v[1]), .little);
+        std.mem.writeInt(u64, s[b + 8 ..][0..8], @bitCast(v[0]), .little);
+        s[b + 16] = 0x80;
+        s[b + 17] = types[i];
+    }
+    var pts: [5 * n + 6]Pt = undefined;
+    const e = Edge{ .owner = 0, .off = 0, .td = 21, .size = 144 + 36 * n };
+    try std.testing.expect(bezierSpline(&s, null, e, 1, &pts) == null);
+    const sp = polylineSpanSpline(&s, e, 1, &pts) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(sp.closed and sp.spans);
+    // Two line spans with their midpoints, then the bezier span from (0, 20) over the vertex
+    // back to the first corner.
+    const want = [_][2]f64{ .{ 20, 0 }, .{ 20, 10 }, .{ 20, 20 }, .{ 10, 20 }, .{ 0, 20 }, .{ 0, 0 }, .{ 20, 0 } };
+    try std.testing.expectEqual(want.len, sp.ctrl.len);
+    for (sp.ctrl, want) |p, w| {
+        try std.testing.expectEqual(w[0], p.x);
+        try std.testing.expectEqual(w[1], p.y);
+    }
+
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    var gen = HandleGen{};
+    try emitSpline(&out.writer, "L", -3, null, sp, &gen, H_BR_MODEL);
+    // Closed, periodic and planar, degree 2, 10 knots, 7 control points.
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "70\n11\n71\n2\n72\n10\n73\n7\n") != null);
+
+    // The fill follows the curve: the middle of the bezier span is (5, 5).
+    var q: [32]Pt = undefined;
+    const h = splineHatch(sp, &q) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 3 * spline_hatch_samples + 1), h.len);
+    try std.testing.expectApproxEqAbs(@as(f64, 5), h[2 * spline_hatch_samples + spline_hatch_samples / 2].x, 1e-12);
+    try std.testing.expectApproxEqAbs(@as(f64, 5), h[2 * spline_hatch_samples + spline_hatch_samples / 2].y, 1e-12);
+
+    // A framed node (0x80) is not this form.
+    s[53] = 0x80;
+    try std.testing.expect(polylineSpanSpline(&s, e, 1, &pts) == null);
 }
 
 test "cubicSpline: a closed polyline of cubic vertices passes through each vertex mid-span" {
@@ -8304,6 +8867,64 @@ test "cubicSpline: a closed polyline of cubic vertices passes through each verte
     // A framed node goes to `bezierSpline`.
     s[53] = 0x80;
     try std.testing.expect(cubicSpline(&s, e, 1e-3, &pts) == null);
+}
+
+test "openCubicSpline: an open polyline of cubic vertices between two corners takes each vertex's stored point" {
+    // Corner, 2 cubic vertices, corner, stored (y, x) in mm, read at k = 1e-3. Each cubic
+    // vertex's control point at +20/+28 lies off the vertex itself.
+    const n = 4;
+    const xy = [n][2]f64{ .{ 0, 0 }, .{ 1000, 800 }, .{ 2000, -800 }, .{ 3000, 0 } };
+    const cp = [n][2]f64{ .{ 0, 0 }, .{ 1200, 1600 }, .{ 1800, -1600 }, .{ 0, 0 } };
+    var s = [_]u8{0} ** (144 + 36 * n);
+    s[25] = 21;
+    std.mem.writeInt(u16, s[142..144], n, .little);
+    for (0..n) |i| {
+        const b = 144 + 36 * i;
+        std.mem.writeInt(u64, s[b..][0..8], @bitCast(xy[i][1]), .little);
+        std.mem.writeInt(u64, s[b + 8 ..][0..8], @bitCast(xy[i][0]), .little);
+        s[b + 16] = if (i + 1 < n) 0x80 else 0;
+        s[b + 17] = if (i == 0 or i == n - 1) vt_corner else vt_cubic;
+        std.mem.writeInt(u64, s[b + 20 ..][0..8], @bitCast(cp[i][1]), .little);
+        std.mem.writeInt(u64, s[b + 28 ..][0..8], @bitCast(cp[i][0]), .little);
+    }
+    const e = Edge{ .owner = 0, .off = 0, .td = 21, .size = s.len };
+    var pts: [n]Pt = undefined;
+    const sp = openCubicSpline(&s, e, 1e-3, &pts).?;
+    try std.testing.expect(!sp.closed and !sp.spans);
+    try std.testing.expectEqual(@as(usize, n), sp.ctrl.len);
+    const want = [n][2]f64{ .{ 0, 0 }, .{ 1.2, 1.6 }, .{ 1.8, -1.6 }, .{ 3, 0 } };
+    for (want, sp.ctrl) |p, c| {
+        try std.testing.expectApproxEqAbs(p[0], c.x, 1e-12);
+        try std.testing.expectApproxEqAbs(p[1], c.y, 1e-12);
+    }
+    // Clamped uniform knots 0 0 0 0.5 1 1 1 over 4 control points.
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    var gen = HandleGen{};
+    try emitSpline(&out.writer, "L", -3, null, sp, &gen, H_BR_MODEL);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "70\n8\n71\n2\n72\n7\n73\n4\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "40\n0\n40\n0\n40\n0\n40\n0.5\n40\n1\n40\n1\n40\n1\n") != null);
+    // Open: no fill.
+    var q: [64]Pt = undefined;
+    try std.testing.expect(splineHatch(sp, &q) == null);
+
+    // Buffer too small.
+    try std.testing.expect(openCubicSpline(&s, e, 1e-3, pts[0 .. n - 1]) == null);
+    // A cubic vertex at an end.
+    s[144 + 17] = vt_cubic;
+    try std.testing.expect(openCubicSpline(&s, e, 1e-3, &pts) == null);
+    s[144 + 17] = vt_corner;
+    // A corner between: the rule is measured on cubic runs only.
+    s[144 + 36 + 17] = vt_corner;
+    try std.testing.expect(openCubicSpline(&s, e, 1e-3, &pts) == null);
+    s[144 + 36 + 17] = vt_cubic;
+    // Closed: `cubicSpline`'s case.
+    s[144 + 36 * (n - 1) + 16] = 0x80;
+    try std.testing.expect(openCubicSpline(&s, e, 1e-3, &pts) == null);
+    s[144 + 36 * (n - 1) + 16] = 0;
+    // A framed node.
+    s[53] = 0x80;
+    try std.testing.expect(openCubicSpline(&s, e, 1e-3, &pts) == null);
 }
 
 test "periodicQuadratic: a 9-vertex tree canopy gives the reference SPLINE's control points" {
@@ -8373,6 +8994,63 @@ test "emitNode: a box is a POLYLINE with group 70 129 in match mode and 1 in the
         try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), if (match) "\n70\n129\n" else "\n70\n1\n"));
         try std.testing.expectEqual(@as(usize, 4), nn);
     }
+}
+
+test "emitNode: a box in a vertical plane frame is a POLYLINE in the frame's OCS, and has no plan fill outline" {
+    // A plane table of 3 frames: 0 is a vertical plane, the rows (1, 0, 0), (0, 0, 1) and
+    // (0, -1, 0) moved by (914.4, -508.1285, 0); 1 is flat; 2 is not orthonormal. The box is the
+    // first of the 16 measured: Vectorworks writes it with extrusion (0, -1, 0), elevation
+    // 508.1285 and the vertices below. Its header box holds the plan projection.
+    const gpa = std.testing.allocator;
+    const tbl = 130 + 96 * 3;
+    var s = [_]u8{0} ** (tbl + 188);
+    s[25] = 76;
+    @memcpy(s[80..84], "TDMD");
+    @memcpy(s[86..90], "NDPD");
+    std.mem.writeInt(u32, s[120..124], 3, .little);
+    const frames = [3][12]f64{
+        .{ 1, 0, 0, 0, 0, 1, 0, -1, 0, 914.4, -508.1285, 0 },
+        .{ 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 },
+        .{ 1, 0, 0, 0, 0, 2, 0, -1, 0, 0, 0, 0 },
+    };
+    for (frames, 0..) |f, i| for (f, 0..) |v, j| std.mem.writeInt(u64, s[130 + 96 * i + 8 * j ..][0..8], @bitCast(v), .little);
+    const b = tbl;
+    s[b + 25] = 3;
+    s[b + 53] = 0x80;
+    for ([_]struct { usize, f64 }{
+        .{ 104, -508.1285 }, .{ 112, 479.6548316157435 }, .{ 120, -508.1285 },       .{ 128, 553.3975097656248 },
+        .{ 140, 258.2399905649746 }, .{ 148, -434.7451683842565 }, .{ 164, 1 },
+        .{ 172, 73.7426781498813 }, .{ 180, 38.7700195312501 },
+    }) |fv| std.mem.writeInt(u64, s[b + fv[0] ..][0..8], @bitCast(fv[1]), .little);
+    // Only frame 0 is a tilted frame.
+    for ([_]u16{ 0, 1, 2, 3 }, [_]?usize{ 130, null, null, null }) |i, want| {
+        std.mem.writeInt(u16, s[b + 50 ..][0..2], i, .little);
+        try std.testing.expectEqual(want, tiltedFrameAt(&s, 0, b));
+    }
+    std.mem.writeInt(u16, s[b + 50 ..][0..2], 0, .little);
+    const e = Edge{ .owner = 0, .off = b, .td = 3, .size = 188, .frame_at = tiltedFrameAt(&s, 0, b).? };
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var points: [5]Pt = undefined;
+    var nn: usize = 0;
+    var bbox = [4]f64{ std.math.inf(f64), std.math.inf(f64), -std.math.inf(f64), -std.math.inf(f64) };
+    var size_bad = [_]usize{0} ** 128;
+    var curve_bad: usize = 0;
+    var gen = HandleGen{};
+    try std.testing.expect(try emitNode(&out.writer, &s, e, null, "0", -3, null, true, &points, &nn, &bbox, null, &size_bad, &curve_bad, &gen, 1, text_ascent_default, 0, 0x40, false));
+    const t = out.written();
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, t, "\n41\n0.0\n210\n0.000000000000000\n220\n-1.000000000000000\n230\n0.000000000000000\n"));
+    try std.testing.expectEqual(@as(usize, 5), std.mem.count(u8, t, "\n30\n508.128500\n"));
+    const vw = [4]Pt{ .{ .x = 479.6548316157435, .y = 297.0100100962247 }, .{ .x = 553.3975097656248, .y = 297.0100100962247 }, .{ .x = 553.3975097656248, .y = 258.2399905649746 }, .{ .x = 479.6548316157435, .y = 258.2399905649746 } };
+    for (vw) |v| {
+        var hit = false;
+        for (points[0..4]) |p| hit = hit or (@abs(p.x - v.x) < 1e-9 and @abs(p.y - v.y) < 1e-9);
+        try std.testing.expect(hit);
+    }
+    // The plan extent is the projection: y is the plane's -508.1285.
+    try std.testing.expectApproxEqAbs(@as(f64, -508.1285), bbox[1], 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, -508.1285), bbox[3], 1e-9);
+    try std.testing.expect(fillOutline(&s, e, 1, &points) == null);
 }
 
 test "emitNode: a td5 on a plane frame is placed through the frame and grows the extent by its framed header box" {
@@ -8598,6 +9276,47 @@ test "readMultiPrism: two profiles give two shells placed by the transposed owne
     };
     try std.testing.expectEqualSlices(f64, &.{ 90, 0, 0 }, &lo);
     try std.testing.expectEqualSlices(f64, &.{ 100, 10, 5 }, &hi);
+}
+
+test "sweepLatticeCells: a sweep's ring mesh gives its cells of 3 or 4 corners, closing to the first column only for a closed profile" {
+    const a = std.testing.allocator;
+    // Profile (2, 0), (2, 5), (0, 5) turned about the y axis in rows of 90 degrees. Rows 4 and 5
+    // repeat row 0, so the cells between them have no area. Column 2 lies on the axis, so the
+    // cells beside it have 3 corners.
+    const prof = [_][2]f64{ .{ 2, 0 }, .{ 2, 5 }, .{ 0, 5 } };
+    const rows = 6;
+    for ([_]bool{ false, true }) |closed| {
+        var s = TestStream{};
+        defer s.deinit();
+        const sw = try s.node(300, 34);
+        // Row-major M = [0 1 0; -1 0 0; 0 0 1], applied as Mᵀ, then t.
+        for ([9]f64{ 0, 1, 0, -1, 0, 0, 0, 0, 1 }, 0..) |x, i| s.put(sw + 204 + 8 * i, x);
+        s.put(sw + 276, 100);
+        const pl = try s.profile(&.{ .{ 2, 0, 0 }, .{ 2, 5, 0 }, .{ 0, 5, 0 } });
+        if (!closed) s.buf.items[pl + 144 + 36 * 2 + 16] = 0;
+        const n = prof.len * rows;
+        const lo = try s.node(114 + 24 * n, lattice_node);
+        std.mem.writeInt(u16, s.buf.items[lo + 108 ..][0..2], prof.len, .little);
+        std.mem.writeInt(u16, s.buf.items[lo + 110 ..][0..2], rows, .little);
+        std.mem.writeInt(u16, s.buf.items[lo + 112 ..][0..2], n, .little);
+        for (prof, 0..) |p, c| for (0..rows) |r| {
+            const th = std.math.pi / 2.0 * @as(f64, @floatFromInt(@min(r, 4) % 4));
+            const q = [3]f64{ p[0] * @cos(th), p[1], p[0] * @sin(th) };
+            for (0..3) |i| s.put(lo + 114 + 24 * (c * rows + r) + 8 * i, q[i]);
+        };
+        try s.end();
+        var tree = try parseTree(a, s.buf.items);
+        defer testFreeTree(&tree);
+        const cells = (try sweepLatticeCells(a, s.buf.items, &tree, sw, 1)).?;
+        defer a.free(cells);
+        // Open: 4 quads and 4 triangles. Closed: 4 more triangles from column 2 back to column 0.
+        try std.testing.expectEqual(@as(usize, if (closed) 12 else 8), cells.len);
+        var tris: usize = 0;
+        for (cells) |c| tris += @intFromBool(dist3(c[2], c[3]) < 1e-9);
+        try std.testing.expectEqual(@as(usize, if (closed) 8 else 4), tris);
+        // Point (2, 0, 0) placed as Mᵀ·p + t.
+        for (0..3) |i| try std.testing.expectApproxEqAbs(([3]f64{ 100, 2, 0 })[i], cells[0][0][i], 1e-12);
+    }
 }
 
 test "readMultiPrism: the detail level with the most columns is read" {
@@ -8904,6 +9623,40 @@ test "xtEdgeCount: EDGE nodes after an ELLIPSE with its sense field" {
     try std.testing.expectEqual(@as(?usize, null), try xtEdgeCount(a, "PS\x00\x00"));
 }
 
+test "Xt.parse: the helical forms 163 and 184 in the base layout, and the node type of a body it refuses" {
+    const a = std.testing.allocator;
+    const head = "PS\x00\x00" ++ "\x00\x01x" ++ "\x00\x00\x00\x0dSCH_1_2_13006" ++ "\x00\xb8" ++ "\x00\x00\x00\x00";
+    const be = struct {
+        fn f(comptime r: f64) [8]u8 {
+            return @bitCast(std.mem.nativeToBig(u64, @bitCast(r)));
+        }
+        fn v(comptime x: f64, comptime y: f64, comptime z: f64) [24]u8 {
+            return f(x) ++ f(y) ++ f(z);
+        }
+    };
+    // A coil about +y: axis point, axis, hand, turns 0..8, pitch 0.9e-3, the XT null real,
+    // tolerance. The 184 form adds a point on the helix at radius 1e-3.
+    const s163 = "\x00\xa3\xff" ++ "\x00\x02" ++ be.v(0, 2e-4, 0) ++ be.v(0, 1, 0) ++ "+" ++ be.f(0) ++ be.f(8) ++ be.f(0.9e-3) ++ be.f(-3.14158e13) ++ be.f(1e-5);
+    const s184 = "\x00\xb8\xff" ++ "\x00\x03" ++ be.v(0, 2e-4, 0) ++ be.v(0, 1, 0) ++ be.v(1e-3, 2e-4, 0) ++ "+" ++ be.f(0) ++ be.f(8) ++ be.f(0.9e-3) ++ be.f(1e-5);
+    const edge = "\x00\x10\xff" ++ "\x00\x04" ++ "\x00\x00\x00\x00" ++ "\x00\x01" ++ be.f(1e-5) ++ "\x00\x01" ** 7;
+    const end = "\x00\x01\x00\x01";
+    // Read with their layouts, the EDGE after them is the next node.
+    try std.testing.expectEqual(@as(?usize, 1), try xtEdgeCount(a, head ++ s163 ++ s184 ++ edge ++ end));
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const x = try Xt.parse(arena.allocator(), head ++ s163 ++ s184 ++ edge ++ end);
+    // The index word 2 codes node 1 (`ptr` reads r - 1).
+    const n = x.get(1, 163).?;
+    try std.testing.expectEqual(@as(f64, 0.9e-3), @as(f64, @bitCast(std.mem.readInt(u64, x.b[try x.fieldAt(n, 5)..][0..8], .big))));
+    // A type with no base layout, written with the base flag, is refused at its flag with
+    // XtBad. Read as a described type, the 0xFF after the flag would be a name 255 bytes long,
+    // past the end of the stream: XtTruncated.
+    var last: ?u16 = null;
+    const unknown = "\x01\x2c\xff" ++ "\xff" ++ "\x00\x05";
+    try std.testing.expectError(error.XtBad, Xt.parseNoting(arena.allocator(), head ++ s163 ++ unknown, &last));
+    try std.testing.expectEqual(@as(?u16, 300), last);
+}
+
 test "readWireSections: sections 13 then 14 in order, scaled, and refused for a bad point or record" {
     const a = std.testing.allocator;
     {
@@ -9076,6 +9829,7 @@ test "hatchOutline: an open polygon is filled as if closed" {
     std.mem.writeInt(u16, stream[0x20..][0..2], 7, .little);
     std.mem.writeInt(i32, stream[0x50..][0..4], 2, .little);
     std.mem.writeInt(u16, stream[0x58..][0..2], 285, .little);
+    std.mem.writeInt(i32, stream[0x64..][0..4], 1, .little);
     for ([_][2]f64{ .{ 0, 0 }, .{ 4, 0 }, .{ 4, 3 } }, 0..) |v, i| {
         std.mem.writeInt(u64, stream[144 + 16 * i ..][0..8], @bitCast(v[1]), .little);
         std.mem.writeInt(u64, stream[152 + 16 * i ..][0..8], @bitCast(v[0]), .little);
@@ -9112,10 +9866,8 @@ test "maskOutline: a white td21 is masked in model space, and a td13 in model sp
     std.mem.writeInt(i32, s.buf.items[rb + 0x64 ..][0..4], 1, .little);
     const rr = Edge{ .owner = 0, .off = rb, .td = unsup_nodes.rbox_type, .size = unsup_nodes.rbox_size };
     var q: [4 * (circle_chords + 1) + 1]Pt = undefined;
-    try std.testing.expect(maskOutline(s.buf.items, pl, 1, &classes, .model, null, &q) != null);
-    for ([_]MaskScope{ .model, .block }) |where| {
-        try std.testing.expectEqual(@as(usize, 261), maskOutline(s.buf.items, rr, 1, &classes, where, null, &q).?.len);
-    }
+    try std.testing.expect(maskOutline(s.buf.items, pl, 1, &classes, null, &q) != null);
+    try std.testing.expectEqual(@as(usize, 261), maskOutline(s.buf.items, rr, 1, &classes, null, &q).?.len);
 }
 
 test "openCornerOutline: an open corner polyline closes back to its first vertex, without a repeated end" {
@@ -9157,7 +9909,46 @@ test "maskOutline: an open white corner polyline is masked" {
     s.buf.items[off + 144 + 36 * 3 + 16] = 0;
     const pl = Edge{ .owner = 0, .off = off, .td = 21, .size = std.mem.readInt(u32, s.buf.items[off..][0..4], .little) };
     var q: [16]Pt = undefined;
-    try std.testing.expectEqual(@as(usize, 5), maskOutline(s.buf.items, pl, 1, &classes, .block, null, &q).?.len);
+    try std.testing.expectEqual(@as(usize, 5), maskOutline(s.buf.items, pl, 1, &classes, null, &q).?.len);
+}
+
+test "curveOutline: a radius vertex between two corners is its arc, in pieces of at most 90 degrees of 7 inner points" {
+    // Closed: corner (0, 0), corner (10, 0), radius vertex on the circle of centre (10, 10) and
+    // radius 10 at -45 degrees, corner (20, 10), corner (0, 10): a quarter arc.
+    const h = 10.0 * @sqrt(0.5);
+    const quarter = [_]struct { f64, f64, u8 }{ .{ 0, 0, vt_corner }, .{ 10, 0, vt_corner }, .{ 10 + h, 10 - h, vt_radius }, .{ 20, 10, vt_corner }, .{ 0, 10, vt_corner } };
+    // Closed: corner (0, 0), corner (10, 0), radius vertex (15, 5), corner (10, 10): a half circle.
+    const half = [_]struct { f64, f64, u8 }{ .{ 0, 0, vt_corner }, .{ 10, 0, vt_corner }, .{ 15, 5, vt_radius }, .{ 10, 10, vt_corner } };
+    var q: [256]Pt = undefined;
+    inline for (.{ quarter, half }, .{ 2 + 7 + 2 + 1, 2 + 14 + 1 + 1 }) |verts, want| {
+        var pl = [_]u8{0} ** (144 + 36 * verts.len);
+        for (verts, 0..) |v, i| {
+            const base = 144 + 36 * i;
+            std.mem.writeInt(u64, pl[base..][0..8], @bitCast(v[1]), .little);
+            std.mem.writeInt(u64, pl[base + 8 ..][0..8], @bitCast(v[0]), .little);
+            pl[base + 16] = 0x80;
+            pl[base + 17] = v[2];
+        }
+        const e = Edge{ .owner = 0, .off = 0, .td = 21, .size = pl.len };
+        const o = curveOutline(&pl, e, 1, &q).?;
+        try std.testing.expectEqual(@as(usize, want), o.len);
+        try std.testing.expectEqual(o[0], o[o.len - 1]);
+        if (verts.len == 5) {
+            // Inner point 4 of 7 is the arc's middle: the radius vertex.
+            try std.testing.expectApproxEqAbs(10 + h, o[2 + 3].x, 1e-9);
+            try std.testing.expectApproxEqAbs(10 - h, o[2 + 3].y, 1e-9);
+            try std.testing.expectApproxEqAbs(@as(f64, 20), o[2 + 7].x, 1e-9);
+        } else {
+            // Two pieces of 90 degrees; the piece end (15, 5) is not written, its neighbours are.
+            const t = std.math.pi / 16.0;
+            try std.testing.expectApproxEqAbs(10 + 5 * @cos(-std.math.pi / 2.0 + 7 * t), o[2 + 6].x, 1e-9);
+            try std.testing.expectApproxEqAbs(10 + 5 * @cos(-std.math.pi / 2.0 + 9 * t), o[2 + 7].x, 1e-9);
+            for (o) |p| try std.testing.expect(!(@abs(p.x - 15) < 1e-9 and @abs(p.y - 5) < 1e-9));
+        }
+        // A radius vertex next to another radius vertex has no corner on that side.
+        pl[144 + 36 * 1 + 17] = vt_radius;
+        try std.testing.expect(curveOutline(&pl, e, 1, &q) == null);
+    }
 }
 
 test "curveOutline: planar.polyline.asym and planar.arc.true as their reference clips" {
@@ -9204,7 +9995,7 @@ test "curveOutline: planar.polyline.asym and planar.arc.true as their reference 
     }
 }
 
-test "fill pattern 2: a black foreground fill hatches a polygon, makes a box a SOLID and masks nothing" {
+test "fill patterns 1 and 2: a black fill hatches a polygon, makes a box a SOLID and masks nothing" {
     var s = TestStream{};
     defer s.deinit();
     _ = try s.node(128, 31);
@@ -9227,14 +10018,31 @@ test "fill pattern 2: a black foreground fill hatches a polygon, makes a box a S
     const h = hatchOutline(s.buf.items, pe, 1, &classes, &q).?;
     try std.testing.expectEqual(@as(usize, 5), h.q.len);
     try std.testing.expectEqual(@as(u8, 7), h.colour.?.aci);
-    try std.testing.expect(maskOutline(s.buf.items, pe, 1, &classes, .block, null, &q) == null);
+    try std.testing.expect(maskOutline(s.buf.items, pe, 1, &classes, null, &q) == null);
     var corners: [4]Pt = undefined;
     try std.testing.expect(foregroundBox(s.buf.items, be, 1, &corners));
     try std.testing.expect(hatchOutline(s.buf.items, be, 1, &classes, &q) == null);
     // Pattern 1 fills in the background colour: the polygon is a white mask, the box no SOLID.
     for ([_]usize{ poly, box }) |off| std.mem.writeInt(i32, s.buf.items[off + 0x64 ..][0..4], 1, .little);
-    try std.testing.expect(maskOutline(s.buf.items, pe, 1, &classes, .block, null, &q) != null);
+    try std.testing.expect(maskOutline(s.buf.items, pe, 1, &classes, null, &q) != null);
     try std.testing.expect(!foregroundBox(s.buf.items, be, 1, &corners));
+    // A black background of pattern 1, as the title-block box of a sheet: a SOLID and a black fill.
+    for ([_]usize{ poly, box }) |off| std.mem.writeInt(u16, s.buf.items[off + 0x58 ..][0..2], solid_fill, .little);
+    try std.testing.expect(foregroundBox(s.buf.items, be, 1, &corners));
+    const hb = hatchOutline(s.buf.items, pe, 1, &classes, &q);
+    try std.testing.expect(hb != null and hb.?.colour != null and hb.?.colour.?.aci == 7);
+    try std.testing.expect(maskOutline(s.buf.items, pe, 1, &classes, null, &q) == null);
+    // A class pattern (flag 0x80) or any pattern but 1 leaves +0x58 out.
+    std.mem.writeInt(u16, s.buf.items[box + 0x24 ..][0..2], 0x80, .little);
+    try std.testing.expect(!blackForeground(s.buf.items, be));
+    std.mem.writeInt(u16, s.buf.items[box + 0x24 ..][0..2], 0, .little);
+    for ([_]i32{ 0, 3 }) |pat| {
+        std.mem.writeInt(i32, s.buf.items[box + 0x64 ..][0..4], pat, .little);
+        try std.testing.expect(!blackForeground(s.buf.items, be));
+    }
+    std.mem.writeInt(i32, s.buf.items[box + 0x64 ..][0..4], 1, .little);
+    try std.testing.expect(blackForeground(s.buf.items, be));
+    for ([_]usize{ poly, box }) |off| std.mem.writeInt(u16, s.buf.items[off + 0x58 ..][0..2], mask_fill, .little);
     // Flag 0x40 takes the colour from the class, which is not measured for pattern 2.
     std.mem.writeInt(i32, s.buf.items[box + 0x64 ..][0..4], 2, .little);
     std.mem.writeInt(u16, s.buf.items[box + 0x24 ..][0..2], 0x40, .little);
@@ -9267,17 +10075,94 @@ test "maskOutline: a white box with fill pattern 0 gets no mask" {
     const off = try testFilledPolygon(&s, 5, test_plate, mask_fill, 0, 0);
     const e = Edge{ .owner = 0, .off = off, .td = 5, .size = std.mem.readInt(u32, s.buf.items[off..][0..4], .little) };
     var q: [8]Pt = undefined;
-    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, .block, null, &q) != null);
+    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, null, &q) != null);
     std.mem.writeInt(i32, s.buf.items[off + 0x64 ..][0..4], 0, .little);
-    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, .block, null, &q) == null);
+    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, null, &q) == null);
     // A dashed box: flag 0x80 takes line style -989 and fill pattern 0 from its class.
     std.mem.writeInt(i32, s.buf.items[off + 0x64 ..][0..4], 1, .little);
     std.mem.writeInt(u16, s.buf.items[off + 0x24 ..][0..2], 0x80, .little);
     std.mem.writeInt(i32, s.buf.items[90..94], -989, .little);
     std.mem.writeInt(i32, s.buf.items[96..100], 1, .little);
-    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, .block, null, &q) != null);
+    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, null, &q) != null);
     std.mem.writeInt(i32, s.buf.items[96..100], 0, .little);
-    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, .block, null, &q) == null);
+    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, null, &q) == null);
+}
+
+test "maskOutline: a white polygon whose line style 2 comes from its class through flag 0x80 is masked with own line style 0" {
+    var s = TestStream{};
+    defer s.deinit();
+    _ = try s.node(128, 31);
+    var classes = std.AutoHashMap(u16, usize).init(std.testing.allocator);
+    defer classes.deinit();
+    try classes.put(0, 0);
+    const off = try testFilledPolygon(&s, 5, test_plate, mask_fill, 0, 0);
+    const e = Edge{ .owner = 0, .off = off, .td = 5, .size = std.mem.readInt(u32, s.buf.items[off..][0..4], .little) };
+    var q: [8]Pt = undefined;
+    // As the white floor polygons of a real plan: own line style 0, flag 0x80, class line
+    // style 2 and class fill pattern 1. Its Vectorworks export masks each one.
+    std.mem.writeInt(i32, s.buf.items[off + 0x50 ..][0..4], 0, .little);
+    std.mem.writeInt(u16, s.buf.items[off + 0x24 ..][0..2], 0x80, .little);
+    std.mem.writeInt(i32, s.buf.items[90..94], 2, .little);
+    std.mem.writeInt(i32, s.buf.items[96..100], 1, .little);
+    try std.testing.expectEqual(@as(usize, 5), maskOutline(s.buf.items, e, 1, &classes, null, &q).?.len);
+    // A class line style 0 draws no line, and the class fill alone is not masked.
+    std.mem.writeInt(i32, s.buf.items[90..94], 0, .little);
+    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, null, &q) == null);
+}
+
+test "a white fill of a bitmap pattern is a white HATCH, not a WIPEOUT" {
+    var s = TestStream{};
+    defer s.deinit();
+    _ = try s.node(128, 31);
+    var classes = std.AutoHashMap(u16, usize).init(std.testing.allocator);
+    defer classes.deinit();
+    try classes.put(0, 0);
+    const off = try testFilledPolygon(&s, 5, test_plate, mask_fill, 0, 0);
+    const e = Edge{ .owner = 0, .off = off, .td = 5, .size = std.mem.readInt(u32, s.buf.items[off..][0..4], .little) };
+    var q: [8]Pt = undefined;
+    // Flag 0x80 takes line style 2 and the fill pattern from the class. Pattern 1 is masked.
+    std.mem.writeInt(u16, s.buf.items[off + 0x24 ..][0..2], 0x80, .little);
+    std.mem.writeInt(i32, s.buf.items[90..94], 2, .little);
+    std.mem.writeInt(i32, s.buf.items[96..100], 1, .little);
+    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, null, &q) != null);
+    try std.testing.expect(hatchOutline(s.buf.items, e, 1, &classes, &q) == null);
+    // Bitmap pattern 43, as the class of a real plan's white polylines: a white HATCH, no mask.
+    std.mem.writeInt(i32, s.buf.items[96..100], 43, .little);
+    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, null, &q) == null);
+    const h = hatchOutline(s.buf.items, e, 1, &classes, &q).?;
+    try std.testing.expectEqual(@as(usize, 5), h.q.len);
+    try std.testing.expectEqual(white_pattern_fill, h.colour.?);
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    var gen = HandleGen{};
+    try emitHatch(&out.writer, "0", h.q, 0, h.colour.?, &gen, 0x1f);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\n62\n255\n100\nAcDbHatch\n") != null);
+    // Pattern 72 is past the bitmap patterns: masked as before.
+    std.mem.writeInt(i32, s.buf.items[96..100], 72, .little);
+    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, null, &q) != null);
+    try std.testing.expect(hatchOutline(s.buf.items, e, 1, &classes, &q) == null);
+}
+
+test "maskOutline: an index that the document colour table makes white is masked, another colour is not" {
+    var s = TestStream{};
+    defer s.deinit();
+    _ = try s.node(128, 31);
+    var classes = std.AutoHashMap(u16, usize).init(std.testing.allocator);
+    defer classes.deinit();
+    try classes.put(0, 0);
+    const off = try testFilledPolygon(&s, 5, test_plate, 0x0106, 0, 0);
+    const e = Edge{ .owner = 0, .off = off, .td = 5, .size = std.mem.readInt(u32, s.buf.items[off..][0..4], .little) };
+    var q: [8]Pt = undefined;
+    // No table: 0x0106 is not white.
+    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, null, &q) == null);
+    // A table of indices to 262, C, M, Y and K all 0 for 262: FFFFFF, masked with no table passed.
+    var table = [_]u8{0} ** (4 * 263 * 4);
+    main.fill_table = .{ .stream = &table, .cmyk = .{ 0, 263 * 4, 2 * 263 * 4, 3 * 263 * 4 }, .count = 263 };
+    defer main.fill_table = null;
+    try std.testing.expectEqual(@as(usize, 5), maskOutline(s.buf.items, e, 1, &classes, null, &q).?.len);
+    // K 1 makes it black: not masked.
+    std.mem.writeInt(u32, table[(3 * 263 + 262) * 4 ..][0..4], @bitCast(@as(f32, 1.0)), .little);
+    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, null, &q) == null);
 }
 
 test "maskOutline: a white solid fill with own line style 0 takes the class line style under flag 0x20, and is masked with line style 0" {
@@ -9293,11 +10178,11 @@ test "maskOutline: a white solid fill with own line style 0 takes the class line
     std.mem.writeInt(i32, s.buf.items[off + 0x50 ..][0..4], 0, .little);
     std.mem.writeInt(i32, s.buf.items[90..94], 2, .little);
     // Flag 0x20 clear: the line style is the node's own 0, and the fill alone is masked.
-    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, .block, null, &q) != null);
+    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, null, &q) != null);
     std.mem.writeInt(u16, s.buf.items[off + 0x24 ..][0..2], 0x38, .little);
-    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, .block, null, &q) != null);
+    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, null, &q) != null);
     std.mem.writeInt(i32, s.buf.items[90..94], -9, .little);
-    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, .block, null, &q) != null);
+    try std.testing.expect(maskOutline(s.buf.items, e, 1, &classes, null, &q) != null);
     std.mem.writeInt(i32, s.buf.items[90..94], 2, .little);
     std.mem.writeInt(i32, s.buf.items[off + 0x64 ..][0..4], 0, .little);
 }

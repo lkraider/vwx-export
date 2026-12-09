@@ -24,8 +24,11 @@ rosetta_dir() { # project
 }
 
 rosetta_head() { # dir
-    # rev-parse inside a plain directory would name the HEAD of an enclosing repository.
-    if [ "$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" = "$(CDPATH= cd -- "$1" && pwd -P)" ]; then
+    # rev-parse inside a plain directory would name the HEAD of an enclosing repository, so the
+    # directory must be the top of its own: its prefix in the work tree is empty. Comparing paths
+    # instead fails on Windows, where git prints D:/a/... and the shell /d/a/....
+    if [ "$(git -C "$1" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] &&
+        [ -z "$(git -C "$1" rev-parse --show-prefix)" ]; then
         _rh=$(git -C "$1" rev-parse HEAD)
         # --no-optional-locks: status does not refresh the index of the read-only corpus.
         [ -z "$(git -C "$1" --no-optional-locks status --porcelain --untracked-files=no)" ] ||

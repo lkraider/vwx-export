@@ -35,7 +35,7 @@ import sys
 
 @functools.cache
 def pairs(path):
-    lines = open(path, errors="replace").read().split("\n")
+    lines = open(path, errors="replace", encoding="utf-8").read().split("\n")
     out = []
     i = 0
     while i + 1 < len(lines):

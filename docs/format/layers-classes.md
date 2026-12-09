@@ -68,10 +68,15 @@ The layer name is in the layer record only; the name table (below) does not hold
 ### VW20 and VW21
 
 The layer record of a VW20 or VW21 document is 788 bytes (812 after widening). It holds the name as an 8-bit
-length and 8-bit characters at `+204` of the widened record. Its kind byte maps to `+614`; the three records
-measured, each the only layer of its document, hold 1 there, and a sheet value has not been seen. The
-elevation's place is not known: the exporter accepts the record only when bytes `+560` to `+575` are all zero,
-so the elevation is 0 wherever it is. The places of the scale, the active flag and the view are not known.
+length and 8-bit characters at `+204` of the widened record (`+204..+268`). Right after that 64-byte name slot,
+bytes `+268..+300` match the 32-byte visibility and flags block at `+216..+248` of the 80-byte layout (and at
+`body + 172..+204` of a Vectorworks 2008 layer): the i16 at `+268` is `0` on the four VW20/VW21 records measured
+(`layerHidden` reads `+268` on every Pascal layer record; inferred from alignment and the public VW21 scale at
+`+300`, not verified against a real hidden layer; any value other than `0` and `-1` is treated as visible and
+reported in a `layer_visibility_unknown` diagnostic row). Its kind byte maps to `+614`; the four records measured, each the only layer of its
+document, hold 1 there, and a sheet value has not been seen. The elevation's place is not known: the exporter
+accepts the record only when bytes `+560` to `+575` are all zero, so the elevation is 0 wherever it is. The places
+of the scale, the active flag and the view are not read.
 
 ## Design and sheet layers
 
@@ -109,6 +114,12 @@ page units (pens-colours.md), dimension arrowheads, and the page of a sheet laye
 The 12 f64 at `+360` turn the layer out of plan. A reference export that applies the view writes a point p of
 the layer at `p M + t`. M the identity with t = 0 is the plan view. In `container.layer.frames_iso`, M is a
 right isometric with t = 0, and yet the reference DXF writes the layer's plan.
+
+With `--match-vectorworks` and a sheet layer active at save, the exporter writes a design layer whose M is not the
+identity and whose t is not 0 in 3D on layer `0`, at `p M + t`, and writes no plan for it (`turnedView`,
+`topPlanLayer`). With a design layer active at save, or without `--match-vectorworks`, each design layer stays on its
+own layer in layer coordinates: one measured document saved that way keeps its two turned layers' solids on their
+own layer names in its reference.
 
 ## Which objects are on a layer
 
@@ -204,10 +215,11 @@ sources it is always the ref of a class record.
 
 Sources: `layer_name_offsets`, `findLayerName`, `LayerName`, `layer_kind_before_name`, `layer_active_at`,
 `layerZAt`, `layer_active_before_name`, `layer_hidden_at`, `layer_z_before_name`, `layer_scale_at`, `layer_view_at`,
-`pascal_layer_name_at`, `pascal_layer_kind_at`, `pascal_layer_zero_run`, `findPascalLayerName` and `walkNodes` in
+`pascal_layer_name_at`, `pascal_layer_hidden_at`, `pascal_layer_scale_at`, `pascal_layer_kind_at`,
+`pascal_layer_zero_run`, `findPascalLayerName`, `pascalLayerUnknownVisibility` and `walkNodes` in
 `src/vwx_container.zig`; `DxfLayer` and `addrOf` in `src/writer2d.zig`; `layerNested` and `Tree` in
-`src/node_tree.zig`; `turnedView`, `sheetShownLayers`, `Complete.layerLink`, `classRecordVisibility`,
-`classRecordHidden`, `activeClass` and `pageExtent` in `src/complete_export.zig`; `linkedLayer`, `radialEnds` and
-`dimensionEnds` in `src/record_attrs.zig`; `NameTable` and `parseNameTable` in `src/placement.zig`; `decode` in
-`src/class_visibility.zig`; rosetta measurements on 2026-11-08 (the 186 sources,
+`src/node_tree.zig`; `turnedView`, `sheetShownLayers`, `Complete.layerLink`, `Complete.unknownLayers`,
+`classRecordVisibility`, `classRecordHidden`, `activeClass` and `pageExtent` in `src/complete_export.zig`;
+`linkedLayer`, `radialEnds` and `dimensionEnds` in `src/record_attrs.zig`; `NameTable` and `parseNameTable` in
+`src/placement.zig`; `decode` in `src/class_visibility.zig`; rosetta measurements on 2026-11-08 (the 186 sources,
 and the copies saved for 2022 to 2026 under `files/`).

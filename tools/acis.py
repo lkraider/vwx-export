@@ -681,14 +681,14 @@ def main():
         print('points: 0')
 
     if out_obj:
-        with open(out_obj, 'w') as f:
+        with open(out_obj, 'w', encoding='utf-8') as f:
             for x, y, z in all_pts:
                 f.write(f'v {x:.6f} {y:.6f} {z:.6f}\n')
         print(f'wrote {out_obj}')
     if out_json:
         json.dump({'source': path, 'records': len(asm), 'points': len(all_pts),
                    'bbox': bbox, 'per_blob': per_blob},
-                  open(out_json, 'w'), indent=1)
+                  open(out_json, 'w', encoding='utf-8'), indent=1)
         print(f'wrote {out_json}')
     return 0
 

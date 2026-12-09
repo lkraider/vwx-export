@@ -92,15 +92,18 @@ const complete3d = main.complete3d;
 const coord = main.coord;
 const covered = main.covered;
 const cropCircle = main.cropCircle;
+const cropBox = main.cropBox;
 const cropPixel = main.cropPixel;
 const cropPoint = main.cropPoint;
 const crop_points = main.crop_points;
 const csgCurved = main.csgCurved;
 const csgResult = main.csgResult;
+const csgXtStop = main.csgXtStop;
 const csgXt = main.csgXt;
 const csgXtAt = main.csgXtAt;
 const csg_tree_node = main.csg_tree_node;
 const cubicSpline = main.cubicSpline;
+const openCubicSpline = main.openCubicSpline;
 const curved_facets_detail = main.curved_facets_detail;
 const decodeBody = main.decodeBody;
 const decomposeFull = main.decomposeFull;
@@ -114,6 +117,7 @@ const edgeLess = main.edgeLess;
 const emit3dSolidPen = main.emit3dSolidPen;
 const emitBlockCurve = main.emitBlockCurve;
 const emitBlockHatch = main.emitBlockHatch;
+const blockGradient = main.blockGradient;
 const emitBlockMask = main.emitBlockMask;
 const emitBlockRoundedRect = main.emitBlockRoundedRect;
 const emitHatch = main.emitHatch;
@@ -168,10 +172,11 @@ const isPrGroup = main.isPrGroup;
 const isWallGroupProduct = main.isWallGroupProduct;
 const lattice_node = main.lattice_node;
 const layerNested = main.layerNested;
+const layerHidden = main.layerHidden;
+const pascalLayerUnknownVisibility = main.pascalLayerUnknownVisibility;
 const layer_hidden_at = main.layer_hidden_at;
 const layer_link_node = main.layer_link_node;
 const layer_name_bytes = main.layer_name_bytes;
-const layer_scale_at = main.layer_scale_at;
 const len3 = main.len3;
 const linetype_gen = main.linetype_gen;
 const linkedLayer = main.linkedLayer;
@@ -198,7 +203,7 @@ const nurbs_flat_tol = main.nurbs_flat_tol;
 const nurbs_nodes = main.nurbs_nodes;
 const onLine = main.onLine;
 const onWorkingPlane = main.onWorkingPlane;
-const openPolylineSpline = main.openPolylineSpline;
+const polylineSpanSpline = main.polylineSpanSpline;
 const parametric_node = main.parametric_node;
 const parseNameTable = main.parseNameTable;
 const parseRecordFormats = main.parseRecordFormats;
@@ -210,6 +215,7 @@ const planBlockHybrid = main.planBlockHybrid;
 const planBlockKeepsName = main.planBlockKeepsName;
 const planBlockName = main.planBlockName;
 const planeFrameAt = main.planeFrameAt;
+const tiltedFrameAt = main.tiltedFrameAt;
 const polyfaceRounding = main.polyfaceRounding;
 const polyface_max = main.polyface_max;
 const polygonQuad = main.polygonQuad;
@@ -217,6 +223,7 @@ const polylineArcs = main.polylineArcs;
 const polylineClosed = main.polylineClosed;
 const prismFaces = main.prismFaces;
 const prismFromLattice = main.prismFromLattice;
+const sweepLatticeCells = main.sweepLatticeCells;
 const radialEnds = main.radialEnds;
 const readBSurfaces = main.readBSurfaces;
 const readCsg = main.readCsg;
@@ -274,6 +281,7 @@ const underWall = main.underWall;
 const unstroked = main.unstroked;
 const unstrokedLine = main.unstrokedLine;
 const weightless = main.weightless;
+const white_pattern_fill = main.white_pattern_fill;
 const unsup_nodes = main.unsup_nodes;
 const utf8Prefix = main.utf8Prefix;
 const vertexByte = main.vertexByte;
@@ -281,11 +289,16 @@ const verticesInHeaderBox = main.verticesInHeaderBox;
 const viewBlockName = main.viewBlockName;
 const vt_corner = main.vt_corner;
 const vt_radius = main.vt_radius;
+const vt_bezier = main.vt_bezier;
+const vt_cubic = main.vt_cubic;
 const wallHasGroupProducts = main.wallHasGroupProducts;
 const wallInlineRepeat = main.wallInlineRepeat;
 const wallLineWrapper = main.wallLineWrapper;
 const wallMask = main.wallMask;
 const wallOutline = main.wallOutline;
+const wallPatternHatch = main.wallPatternHatch;
+const wallComponent = main.wallComponent;
+const WallPiece = main.WallPiece;
 const wallPatternSolid = main.wallPatternSolid;
 const wallWeightless = main.wallWeightless;
 const worldOccurrences = main.worldOccurrences;
@@ -628,12 +641,13 @@ fn sheetShownLayers(stream: []const u8, tree: *const Tree, sheet_off: usize, out
 }
 
 /// True when the complete export writes design layer `L` through `PlanWriter`: every layer,
-/// except with `match` a hidden layer or a `turnedView` layer. The default writes the plan of a
-/// hidden layer on its off layer `<layer> (hidden)`, as `PlanWriter.emitLayer` sets it.
-/// Vectorworks writes the plan graphics of container.layer.frames_iso, whose view (+360) is
-/// Right Isometric with t 0, as it does for frames_base.
-pub fn topPlanLayer(L: *const DxfLayer, match: bool) bool {
-    return !(match and (L.hidden or turnedView(L.view)));
+/// except with `match` a hidden layer or, when a sheet layer is active (`sheet_active`), a
+/// `turnedView` layer. The default writes the plan of a hidden layer on its off layer
+/// `<layer> (hidden)`, as `PlanWriter.emitLayer` sets it. Vectorworks writes the plan graphics
+/// of container.layer.frames_iso, whose view (+360) is Right Isometric with t 0, as it does for
+/// frames_base.
+pub fn topPlanLayer(L: *const DxfLayer, match: bool, sheet_active: bool) bool {
+    return !(match and (L.hidden or (sheet_active and turnedView(L.view))));
 }
 
 /// True when view matrix `v` turns its layer out of plan: M is not the identity and t is not 0.
@@ -767,6 +781,20 @@ fn writeOwnedBy(w: anytype, src: []const u8, from: u32, to: u32) !void {
 /// (`readCsgWire`) when one is stored, and is otherwise omitted. A td40 mesh is one polyface
 /// POLYLINE or one MESH (`meshOwner`). Its td41 faces are part of its row. Each outer owner gets one row
 /// in `rows`. The walk keeps its containers on a growable stack.
+/// Whether the polyline (td21) at `off` holds a bezier or cubic vertex: a curve that only a
+/// SPLINE draws. Arc and radius vertices are written as bulges.
+fn curveVertex(stream: []const u8, off: usize) bool {
+    const size = std.mem.readInt(u32, stream[off..][0..4], .little);
+    if (size < 144 or (size - 144) % 36 != 0 or off + size > stream.len) return false;
+    const n = (size - 144) / 36;
+    if (std.mem.readInt(u16, stream[off + 142 ..][0..2], .little) != n) return false;
+    for (0..n) |j| switch (vertexByte(stream, off, j, 17)) {
+        vt_bezier, vt_cubic => return true,
+        else => {},
+    };
+    return false;
+}
+
 pub const Complete = struct {
     gpa: Allocator,
     stream: []const u8,
@@ -846,6 +874,8 @@ pub const Complete = struct {
     parts: std.ArrayList(export_report.Parts) = .empty,
     /// The index in `parts` of each source offset and scope offset.
     part_of: std.AutoHashMapUnmanaged([2]usize, usize) = .empty,
+    /// The source offsets that have an `approximated_2d` diagnostic, one per node.
+    approximated: std.AutoHashMapUnmanaged(usize, void) = .empty,
     /// Layer and detail strings of the rows.
     arena: std.heap.ArenaAllocator,
     /// Per node, whether it or a node below it draws 3D. Instances take their target's bit.
@@ -875,6 +905,8 @@ pub const Complete = struct {
     group_bodies: std.AutoHashMapUnmanaged(usize, []u8) = .empty,
     /// The layers that `run` walks. A layer link finds its linked layer here.
     layers: []DxfLayer = &.{},
+    /// The sheet layers that `PlanWriter` walks to paper space.
+    sheets: []const DxfLayer = &.{},
     /// The blocks that hold the 3D of a linked layer, by block index.
     link_blocks: std.AutoHashMapUnmanaged(usize, void) = .empty,
     /// The document was saved on a sheet layer. Vectorworks then writes the linked layer's 3D
@@ -935,6 +967,7 @@ pub const Complete = struct {
         cx.link_blocks.deinit(cx.gpa);
         cx.parts.deinit(cx.gpa);
         cx.part_of.deinit(cx.gpa);
+        cx.approximated.deinit(cx.gpa);
         cx.arena.deinit();
         cx.gpa.free(cx.has3d);
         cx.gpa.free(cx.draws);
@@ -983,8 +1016,8 @@ pub const Complete = struct {
     /// - `zero_length`: `zeroLine` holds.
     /// - `wall_axis`: a 2-vertex td21 directly in a wall. It is the wall's centreline.
     /// - `wall_plan`: a td5 or td21 directly in a wall that is its whole outline
-    ///   (`wallOutline`), or a component with line style 0 that `wallMask` gives no WIPEOUT
-    ///   and `wallPatternSolid` no SOLID.
+    ///   (`wallOutline`), or a component with line style 0 that `wallMask` gives no WIPEOUT,
+    ///   `wallPatternSolid` no SOLID and `wallPatternHatch` no HATCH.
     /// - `wall_weightless`: a td2 directly in a wall with line weight 0 (`wallWeightless`).
     /// - `outside_header_box`: a td5 or td21 vertex lies outside the node's header box.
     /// - `unstroked`: `unstrokedLine` holds and the node has no fill.
@@ -1383,14 +1416,19 @@ pub const Complete = struct {
         }
     }
 
-    /// The `detail` of the `unreached` row of outer owner `i`: its place, the place's offset and
-    /// the cause.
+    /// The `detail` of the `unreached` row of outer owner `i`, or of an unreached td14 image: its
+    /// place, the place's offset and the cause. On a sheet layer in `cx.sheets`, `PlanWriter`
+    /// walks the sheet to paper space (`not_walked`), whereas `Complete.walk` walks design layers
+    /// alone and leaves out any outer 3D owner on the sheet (`layer_not_exported`).
     pub fn unreachedDetail(cx: *Complete, i: u32) ![]const u8 {
         const tree = cx.tree;
         const pl = censusPlace(tree, cx.stream, i);
         const why: Unreached = switch (pl.kind) {
             .none, .fault => .no_place,
-            .sheet_layer, .other_layer => .layer_not_exported,
+            .other_layer => .layer_not_exported,
+            .sheet_layer => if (!complete3d(tree.td[i]) and for (cx.sheets) |L| {
+                if (L.node == tree.off[pl.at]) break true;
+            } else false) .not_walked else .layer_not_exported,
             // The nearest container above the owner with a cause gives it. A design layer
             // inside a definition is walked only as part of the definition's block. An owner in
             // a component group of the definition takes `groupCause` of the definition's cause.
@@ -1431,10 +1469,8 @@ pub const Complete = struct {
         try cx.diags.append(cx.gpa, .{ .code = code, .off = cx.tree.off[i], .td = cx.tree.td[i], .reason = reason, .detail = detail });
     }
 
-    /// The `vw2008_layers` row and one `vw2008_unread` row per document type that
-    /// `widenNodes` left unmapped, in type order.
+    /// One `vw2008_unread` row per document type that `widenNodes` left unmapped, in type order.
     pub fn vw2008Rows(cx: *Complete) !void {
-        try cx.diags.append(cx.gpa, .{ .code = .vw2008_layers, .off = 0, .td = 0, .detail = "layer kind and visibility are not read in the Vectorworks 2008 layout; every layer is written as a visible design layer" });
         var count = [_]usize{0} ** 256;
         var first = [_]usize{0} ** 256;
         var list = [_]bool{false} ** 256;
@@ -1901,6 +1937,11 @@ pub const Complete = struct {
         defer cx.gpa.free(frames);
         const d = cx.dctx;
         const saved = .{ d.bbox, d.box3, d.ext, d.cur_block, d.layer, cx.up_hidden };
+        // Vectorworks writes the 2D of a group that a design layer holds through groups only at
+        // the layer elevation in match mode, as it writes the layer's own 2D (`model2d`).
+        const plan_z = d.plan_z;
+        defer d.plan_z = plan_z;
+        d.plan_z = if (cx.omit_hidden_layers) groupLayerZ(cx.tree, cx.layers, off, cx.k) else 0;
         var bbox = cx.blocks.items[bi].bbox;
         var box3 = cx.blocks.items[bi].box3;
         d.bbox = &bbox;
@@ -2007,7 +2048,7 @@ pub const Complete = struct {
         const off = cx.tree.off[ci];
         var b = BlockDef{ .addr = off, .container = true, .parametric = true };
         blockName(cx.blocks.items, cx.plan_blocks, cx.name_table, cx.stream, off, off, &b);
-        if (cx.omit_hidden_layers) typeNameBlock(cx.blocks.items, cx.plan_blocks, cx.stream, cx.tree, cx.dctx.formats, ci, &b);
+        typeNameBlock(cx.blocks.items, cx.plan_blocks, cx.stream, cx.tree, cx.dctx.formats, ci, &b);
         cx.hybridName(ci, &b);
         return cx.newBlock(ci, &b);
     }
@@ -2304,6 +2345,17 @@ pub const Complete = struct {
                 } else {
                     reason = csgReason(why);
                     detail = @tagName(why);
+                    if (why == .xt_unreadable) if (try csgXtStop(cx.gpa, cx.stream, cx.tree, e.off)) |t| {
+                        detail = try std.fmt.allocPrint(a, "xt_unreadable at node type {d}", .{t});
+                    };
+                    // A sweep with no CSG result, as plugin.combined.02's rivet, stores its turned
+                    // profile as ring meshes, which Vectorworks writes as 3DFACEs in every mode.
+                    if (why == .no_result and e.td == 34) if (try cx.latticeFaces(w, e, lw, sc.owner)) |nf| {
+                        written = nf;
+                        status = .fallback;
+                        rep = "lattice_faces";
+                        detail = try std.fmt.allocPrint(a, "{s}; lattice cells as {d} 3DFACE", .{ detail.?, nf });
+                    };
                     // readXtSab reads the XT faces and edges with no section 13 record. Some
                     // bodies have no section 13 at all. readCsg measures each shell alone, so a
                     // body whose fins pair across shells can decline as inverted. readXtSab reads such a
@@ -2316,13 +2368,25 @@ pub const Complete = struct {
                         rep = "spline_solid";
                     } else {
                         if (why == .curved_face) meshed = try cx.surfaces(w, ci, e, lw, sc.owner, &mesh_note, &deviation);
-                        // nurbs.loft.closed: the B-surface mesher refuses its one face, and the
-                        // acis-off export keeps the spline 3DSOLID of the default export. A body
-                        // with no B-surface face, as solid.csg.subtract, is written as 3DFACE below,
-                        // as Vectorworks writes its facets.
-                        if (why == .curved_face and meshed == 0 and mesh_note.len != 0 and !cx.dctx.acis and try cx.splineCsg(w, e, lw, sc.owner, &detail, &written) == null) {
-                            reason = null;
-                            rep = "spline_solid";
+                        // The B-surface mesher refuses every B-surface face, as the one face of
+                        // nurbs.loft.closed. The acis-off export writes the body's XT faces as
+                        // 3DFACE when they all mesh, as Vectorworks writes its facets, and else
+                        // keeps the spline 3DSOLID of the default export. A body with no
+                        // B-surface face, as solid.csg.subtract, is written as 3DFACE below.
+                        if (why == .curved_face and meshed == 0 and mesh_note.len != 0 and !cx.dctx.acis) {
+                            var face_why: []const u8 = "";
+                            if (try cx.sabFacesCsg(w, e, lw, sc.owner, &face_why, false)) |nf| {
+                                written = nf;
+                                status = .fallback;
+                                rep = "xt_faces";
+                                detail = try std.fmt.allocPrint(a, "{s}; xt faces as {d} 3DFACE", .{ detail.?, nf });
+                            } else {
+                                detail = try std.fmt.allocPrint(a, "{s}; xt faces declined: {s}", .{ detail.?, face_why });
+                                if (try cx.splineCsg(w, e, lw, sc.owner, &detail, &written) == null) {
+                                    reason = null;
+                                    rep = "spline_solid";
+                                }
+                            }
                         }
                         // solid.csg.subtract and the other planes-and-sphere bodies: no B-surface
                         // face, so `surfaces` wrote nothing. Vectorworks writes their facets as
@@ -2331,12 +2395,26 @@ pub const Complete = struct {
                         // as Vectorworks writes no edges beside its facets.
                         if (why == .curved_face and meshed == 0 and mesh_note.len == 0 and !cx.dctx.acis) {
                             var face_why: []const u8 = "";
-                            if (try cx.sabFacesCsg(w, e, lw, sc.owner, &face_why)) |nf| {
+                            if (try cx.sabFacesCsg(w, e, lw, sc.owner, &face_why, false)) |nf| {
                                 written = nf;
                                 status = .fallback;
                                 rep = "xt_faces";
                                 detail = try std.fmt.allocPrint(a, "{s}; xt faces as {d} 3DFACE", .{ detail.?, nf });
                             } else detail = try std.fmt.allocPrint(a, "{s}; xt faces declined: {s}", .{ detail.?, face_why });
+                        }
+                        // solid.sweep.circle: a sweep with no cached wire, whose one curved face is a
+                        // whole horn torus. The acis-off export writes the body's XT faces as 3DFACE,
+                        // as Vectorworks writes its facets; other bodies with bad sections still write
+                        // nothing. The default export keeps its spline 3DSOLID.
+                        if (why == .bad_sections and !cx.dctx.acis) {
+                            var face_why: []const u8 = "";
+                            if (try cx.sabFacesCsg(w, e, lw, sc.owner, &face_why, true)) |nf| {
+                                written = nf;
+                                status = .fallback;
+                                reason = .missing_decoder;
+                                rep = "xt_faces";
+                                detail = try std.fmt.allocPrint(a, "{s}; xt faces as {d} 3DFACE", .{ detail.?, nf });
+                            }
                         }
                         if (declined) |d| detail = try std.fmt.allocPrint(a, "{s}; spline_solid declined: {s}", .{ detail.?, d });
                     }
@@ -2640,7 +2718,9 @@ pub const Complete = struct {
     /// `nurbs_flat_tol`. Any other mesh is a `fallback` with `missing_dxf_mapping`, because
     /// DXF holds a NURBS surface only in an ACIS body. The detail holds the trim kind, the
     /// mesh method, the bound, the deviation in mm and the mesh size. `deviation` gets the
-    /// deviation of a written mesh. Returns the POLYLINE count.
+    /// deviation of a written mesh. A rectangle grid that needs more points than its budget to
+    /// reach `cx.face_tol` is written at the last grid within the budget, with a `mesh_budget`
+    /// diagnostic that gives the deviation it reached. Returns the POLYLINE count.
     pub fn nurbsSurface(cx: *Complete, w: anytype, ci: u32, e: Edge, lw: i16, owner: u32, status: *export_report.Status, reason: *?export_report.Reason, detail: *?[]const u8, deviation: *?f64) !usize {
         const limit, const budget = bsurfLimit(bsurf_owner_points, cx.surface_left);
         var s = nurbs_nodes.decodeSurface(cx.gpa, cx.stream, e.off, .{}) catch |err| return cx.nurbsRefuse(ci, err, limit, budget, status, reason, detail);
@@ -2649,7 +2729,7 @@ pub const Complete = struct {
         // surface refuses before meshing. `trimRow` gives the reason to each trim, so a
         // sibling trim writes no SPLINE.
         if (cx.trims.surfaceAmbiguous(e.off)) return cx.nurbsRefuse(ci, error.TrimIdentity, limit, budget, status, reason, detail);
-        const sm = nurbs_nodes.mesh(cx.gpa, &s, .{}, .{ .tol = cx.face_tol }, .{ .max_mesh_points = limit }) catch |err| return cx.nurbsRefuse(ci, err, limit, budget, status, reason, detail);
+        const sm = nurbs_nodes.mesh(cx.gpa, &s, .{}, .{ .tol = cx.face_tol, .best_effort = true }, .{ .max_mesh_points = limit }) catch |err| return cx.nurbsRefuse(ci, err, limit, budget, status, reason, detail);
         defer sm.mesh.deinit(cx.gpa);
         const m = sm.mesh;
         const a = cx.arena.allocator();
@@ -2669,6 +2749,7 @@ pub const Complete = struct {
         reason.* = if (flat) null else .missing_dxf_mapping;
         detail.* = try std.fmt.allocPrint(a, "td113 {s} {s} {s} deviation={e:.3} mm points={d} triangles={d} dropped={d}", .{ @tagName(s.kind), @tagName(sm.method), @tagName(m.bound), m.deviation, m.pts.len, m.tris.len, m.dropped });
         deviation.* = m.deviation;
+        if (m.deviation > cx.face_tol) try cx.diag(.mesh_budget, ci, null, try budgetSagDetail(a, cx.face_tol, limit, budget, m.deviation, m.pts.len));
         return n;
     }
 
@@ -2763,12 +2844,39 @@ pub const Complete = struct {
         return null;
     }
 
+    /// Write the cells of the ring meshes stored under the sweep `e` (`sweepLatticeCells`) as
+    /// 3DFACEs with every edge drawn, as Vectorworks writes them. Null when it stores none.
+    pub fn latticeFaces(cx: *Complete, w: anytype, e: Edge, lw: i16, owner: u32) !?usize {
+        const cells = try sweepLatticeCells(cx.gpa, cx.stream, cx.tree, e.off, cx.k) orelse return null;
+        defer cx.gpa.free(cells);
+        const ctx = cx.dctx;
+        var pen = matchSolidPen(cx.stream, e, ctx.class_record);
+        if (pen) |*q| if (q.rgb) |rgb| {
+            q.aci = nearestAci(rgb);
+        };
+        for (cells) |cell| {
+            var v = cell;
+            if (ctx.turn) |m| for (&v) |*p| {
+                const q = p.*;
+                for (0..3) |j| p[j] = m[9 + j] + q[0] * m[j] + q[1] * m[3 + j] + q[2] * m[6 + j];
+            };
+            try write3dFace(w, ctx, v, 0, lw, pen, owner);
+            for (v) |q| {
+                grow3(ctx, q);
+                try extAdd(ctx.ext, .{ .pt = q });
+            }
+        }
+        return cells.len;
+    }
+
     /// With `--vw-acis=0`, write the curved CSG result of `e` as 3DFACE triangles of its
     /// `readXtSab` bodies (`sab_mesh.faces`), where Vectorworks writes 3D faces. It serves a body
     /// whose curved faces are not B-surfaces (planes and spheres), which the CSG reader declines
     /// as `curved_face` and the B-surface mesher does not reach. Returns the face count, or
     /// null with `why` set when the XT reader or a face declines.
-    pub fn sabFacesCsg(cx: *Complete, w: anytype, e: Edge, lw: i16, owner: u32, why: *[]const u8) !?usize {
+    /// `horn_only` writes faces only for a body with a whole horn torus face (`SabBody.horn`),
+    /// as solid.sweep.circle has; any other body declines as `not_horn_torus`.
+    pub fn sabFacesCsg(cx: *Complete, w: anytype, e: Edge, lw: i16, owner: u32, why: *[]const u8, horn_only: bool) !?usize {
         var arena_state = std.heap.ArenaAllocator.init(cx.gpa);
         defer arena_state.deinit();
         const a = arena_state.allocator();
@@ -2787,6 +2895,12 @@ pub const Complete = struct {
                 return null;
             },
             .bodies => |bd| bd,
+        };
+        if (horn_only) for (bodies) |body| {
+            if (body.horn) break;
+        } else {
+            why.* = "not_horn_torus";
+            return null;
         };
         const ctx = cx.dctx;
         const frame = sweepFrame(cx.stream, cx.tree, e.off, cx.k);
@@ -2827,6 +2941,11 @@ pub const Complete = struct {
         }
         return all.items.len;
     }
+
+    /// Surface samples per knot span for the extents of a spline body with no cached wire, and
+    /// the most along one direction of a face.
+    const spline_extent_per_span = 64;
+    const spline_extent_side = 256;
 
     /// Write the curved CSG result of `e` as one spline 3DSOLID per shell through `readXtSab`
     /// and `writeSabBody`, and set `n` to their count. Returns null when written, else the
@@ -2877,20 +2996,34 @@ pub const Complete = struct {
                 grow3(ctx, q);
                 try extAdd(ctx.ext, .{ .pt = q });
             };
-        } else if (xtHas(&cr.x, main.xt_t.spun_surf)) for (placed_all) |body| {
-            // No cached wire, as on solid.sweep.circle: the extents grow by the body's vertices
-            // and the control points of its spline faces. A spun surface is read as a torus, whose
-            // net of quarter arcs has the surface's box. Another net can reach past its surface,
-            // so a body without one stays out of the extents.
-            for (body.points) |q| {
+        } else for (placed_all) |body| {
+            // No cached wire: the extents grow by the body's vertices and by points of the
+            // surface of each spline face, 64 per knot span (`sab_mesh.surfaceSamples`). A face
+            // lies on its surface, and the control net can reach past it. A face trimmed to part
+            // of its surface makes the box wider than the face.
+            var pts: std.ArrayList([3]f64) = .empty;
+            try pts.appendSlice(a, body.points);
+            const read = for (body.faces) |f| {
+                if (f.surface != .spline) continue;
+                const samples = sab_mesh.surfaceSamples(a, f.surface.spline.sf, spline_extent_per_span, spline_extent_side) catch |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => break false,
+                };
+                try pts.appendSlice(a, samples);
+            } else true;
+            // A surface that does not read: on a spun surface (solid.sweep.circle) its net of
+            // quarter arcs has the surface's box, so the net bounds it. Another body stays out.
+            if (!read) {
+                if (!xtHas(&cr.x, main.xt_t.spun_surf)) continue;
+                pts.clearRetainingCapacity();
+                try pts.appendSlice(a, body.points);
+                for (body.faces) |f| if (f.surface == .spline) try pts.appendSlice(a, f.surface.spline.sf.points);
+            }
+            for (pts.items) |q| {
                 grow3(ctx, q);
                 try extAdd(ctx.ext, .{ .pt = q });
             }
-            for (body.faces) |f| if (f.surface == .spline) for (f.surface.spline.sf.points) |q| {
-                grow3(ctx, q);
-                try extAdd(ctx.ext, .{ .pt = q });
-            };
-        };
+        }
         return null;
     }
 
@@ -3260,7 +3393,7 @@ pub const Complete = struct {
         const layer = if (T) |t| t.name() else "0";
         const owner = if (T != null) H_BR_MODEL else sc.owner;
         const lw = nodeLineweight(stream, e, cr);
-        switch (unsup_nodes.decodeAt(stream, e.off, .{})) {
+        switch (unsup_nodes.decodeAt(stream, e.off, .{ .plane_table = cx.plane_table })) {
             .point => |p| {
                 const q = [3]f64{ p.xyz[0] * k, p.xyz[1] * k, p.xyz[2] * k };
                 try w.print("0\nPOINT\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n6\nByLayer\n370\n{d}\n", .{ ctx.gen.take(), owner, layer, lw });
@@ -3331,14 +3464,21 @@ pub const Complete = struct {
     }
 
     /// Write the IMAGE of the td14 `e` and add its raster file. A cropped td14 clips the IMAGE
-    /// to its `cropCircle`, and `cropOutline` draws the circle. False when the crop is another
-    /// one or `Images.def` declines the raster. `unsupportedRefusal` then gives the reason.
+    /// to its `cropCircle`, which `cropOutline` draws, or to its `cropBox`, which is not drawn.
+    /// False when the crop is another one or `Images.def` declines the raster. `unsupportedRefusal` then gives the reason.
     pub fn image(cx: *Complete, w: anytype, sc: *const CompleteScope, e: Edge, m: unsup_nodes.Image, layer: []const u8, owner: u32, model: bool) !bool {
-        const ctx = cx.dctx;
+        return cx.imageWith(w, cx.dctx, sc, e, m, layer, owner, model);
+    }
+
+    /// `image` with the definition walk `ctx` that takes the handles and, in a block, the
+    /// extents.
+    pub fn imageWith(cx: *Complete, w: anytype, ctx: *const DefWalk, sc: *const CompleteScope, e: Edge, m: unsup_nodes.Image, layer: []const u8, owner: u32, model: bool) !bool {
         const r = m.raster;
-        const crop = if (!m.cropped) null else if (cx.tree.by_off.get(e.off)) |i| cropCircle(cx.stream, cx.tree, i) else null;
-        if (m.cropped and crop == null) {
-            try cx.images.why.put(cx.gpa, e.off, "image_cropped: the crop is other than one circle in a td11 group after a niap record");
+        const ti = cx.tree.by_off.get(e.off);
+        const crop = if (!m.cropped) null else if (ti) |i| cropCircle(cx.stream, cx.tree, i) else null;
+        const box = if (!m.cropped or crop != null) null else if (ti) |i| cropBox(cx.stream, cx.tree, i, m.place, .{ r.width, r.height }) else null;
+        if (m.cropped and crop == null and box == null) {
+            try cx.images.why.put(cx.gpa, e.off, "image_cropped: the crop is other than one circle or one box in a td11 group beside a niap record");
             return false;
         }
         const bytes = cx.stream[r.at..][0..r.len];
@@ -3363,10 +3503,10 @@ pub const Complete = struct {
             clip[crop_points] = clip[0];
             try cx.crops.put(cx.gpa, c.group, pl);
         }
-        try emitImage(w, layer, owner, use, cx.images.defs.items[di].handle, .{ lo[0] * k, lo[1] * k, z }, .{ pl.rot[0] * su, pl.rot[1] * su }, .{ pl.rot[3] * sv, pl.rot[4] * sv }, .{ r.width, r.height }, if (crop != null) &clip else null);
+        try emitImage(w, layer, owner, use, cx.images.defs.items[di].handle, .{ lo[0] * k, lo[1] * k, z }, .{ pl.rot[0] * su, pl.rot[1] * su }, .{ pl.rot[3] * sv, pl.rot[4] * sv }, .{ r.width, r.height }, if (crop != null) &clip else if (box) |*b| b else null);
         // The header extent of annotation.bitmap.rotated_cropped is the td14 header rect.
         const t = pl.rect;
-        const corners = if (crop != null)
+        const corners = if (crop != null or box != null)
             [_][2]f64{ .{ t[1], t[2] }, .{ t[3], t[2] }, .{ t[1], t[0] }, .{ t[3], t[0] } }
         else
             [_][2]f64{ pl.toWorld(0, 0), pl.toWorld(pl.width, 0), pl.toWorld(0, -pl.height), pl.toWorld(pl.width, -pl.height) };
@@ -3392,7 +3532,7 @@ pub const Complete = struct {
             9, 13, 14, 95 => {},
             else => return null,
         }
-        return switch (unsup_nodes.decodeAt(cx.stream, off, .{})) {
+        return switch (unsup_nodes.decodeAt(cx.stream, off, .{ .plane_table = cx.plane_table })) {
             .refused => |f| try std.fmt.allocPrint(cx.arena.allocator(), "{s} +{d}", .{ @tagName(f.category), f.field }),
             .image => cx.images.why.get(off),
             else => null,
@@ -3430,38 +3570,40 @@ pub const Complete = struct {
         if (zeroLine(stream, e, k)) return cx.decline(.zero_length);
         if (fr.wall and e.td == 21 and e.size == 144 + 2 * 36) return cx.decline(.wall_axis);
         if (fr.wall and wallWeightless(stream, e, cr)) return cx.decline(.wall_weightless);
-        if (fr.wall and (e.td == 5 or e.td == 21) and (wallOutline(stream, e) or unstroked(stream, e, cr))) {
-            const plain = !ctx.fills or wallOutline(stream, e);
-            const mask = if (plain) null else wallMask(stream, e, k, cr, ctx.mask_points);
-            if (mask) |q| {
-                const T = try cx.lr.target(cx.gpa, stream, e, L);
-                const z: Z = .{ .v = if (cx.omit_hidden_layers and !onWorkingPlane(stream, e.off)) sc.layer_z else 0 };
-                if (try emitNodeWipeout(w, stream, e, T.name(), nodeLineweight(stream, e, cr), q, z, ctx.gen, H_BR_MODEL)) {
+        if (if (fr.wall) wallComponent(stream, e, k, cr, ctx.mask_points, ctx.fills) else null) |piece| {
+            const z: f64 = if (cx.omit_hidden_layers and !onWorkingPlane(stream, e.off)) sc.layer_z else 0;
+            switch (piece) {
+                .mask => |q| {
+                    const T = try cx.lr.target(cx.gpa, stream, e, L);
+                    if (!try emitNodeWipeout(w, stream, e, T.name(), nodeLineweight(stream, e, cr), q, .{ .v = z }, ctx.gen, H_BR_MODEL)) return cx.decline(.wall_plan);
                     for (q) |p| bboxGrow(&cx.bbox, p.x, p.y);
                     ctx.masked.* += 1;
-                    cx.c.entities += 1;
                     LayerRule.source(T, L);
-                    cx.planZ(L, sc.layer_z, e.off);
-                    return .written;
-                }
+                },
+                .solid => |q| {
+                    const T = try cx.lr.target(cx.gpa, stream, e, L);
+                    try emitSolid(w, T.name(), nodeLineweight(stream, e, cr), 255, q, z, ctx.gen, H_BR_MODEL);
+                    for (q) |p| bboxGrow(&cx.bbox, p.x, p.y);
+                    LayerRule.source(T, L);
+                },
+                .hatch => |q| {
+                    const T = try cx.lr.target(cx.gpa, stream, e, L);
+                    try emitHatch(w, T.name(), q, z, white_pattern_fill, ctx.gen, H_BR_MODEL);
+                    try growPolyline(&cx.bbox, null, q[0 .. q.len - 1], true);
+                    LayerRule.source(T, L);
+                },
+                .none => return cx.decline(.wall_plan),
             }
-            if (if (plain) null else wallPatternSolid(stream, e, k, cr, ctx.mask_points)) |q| {
-                const T = try cx.lr.target(cx.gpa, stream, e, L);
-                try emitSolid(w, T.name(), nodeLineweight(stream, e, cr), 255, q, if (cx.omit_hidden_layers and !onWorkingPlane(stream, e.off)) sc.layer_z else 0, ctx.gen, H_BR_MODEL);
-                for (q) |p| bboxGrow(&cx.bbox, p.x, p.y);
-                cx.c.entities += 1;
-                LayerRule.source(T, L);
-                cx.planZ(L, sc.layer_z, e.off);
-                return .written;
-            }
-            return cx.decline(.wall_plan);
+            cx.c.entities += 1;
+            cx.planZ(L, sc.layer_z, e.off);
+            return .written;
         }
         const bezier = bezierSpline(stream, cx.plane_table, e, k, ctx.points);
-        const cubic = if (bezier == null) cubicSpline(stream, e, k, ctx.points) else null;
-        const open = if (bezier == null and cubic == null) openPolylineSpline(stream, e, k, ctx.points) else null;
-        if (bezier orelse cubic orelse open) |curve| {
+        const cubic = if (bezier == null) cubicSpline(stream, e, k, ctx.points) orelse openCubicSpline(stream, e, k, ctx.points) else null;
+        const spans = if (bezier == null and cubic == null) polylineSpanSpline(stream, e, k, ctx.points) else null;
+        if (bezier orelse cubic orelse spans) |curve| {
             const T = try cx.lr.target(cx.gpa, stream, e, L);
-            if (if (ctx.fills) maskOutline(stream, e, k, cr, .model, null, ctx.mask_points) else null) |q| {
+            if (if (ctx.fills) maskOutline(stream, e, k, cr, null, ctx.mask_points) else null) |q| {
                 const z: Z = .{ .v = if (cx.omit_hidden_layers and !onWorkingPlane(stream, e.off)) sc.layer_z else 0 };
                 if (try emitNodeWipeout(w, stream, e, T.name(), nodeLineweight(stream, e, cr), q, z, ctx.gen, H_BR_MODEL)) {
                     for (q) |p| bboxGrow(&cx.bbox, p.x, p.y);
@@ -3624,7 +3766,7 @@ pub const Complete = struct {
         const q = fillOutline(cx.stream, e, cx.k, ctx.mask_points) orelse return false;
         if (q.len != 4 and q.len != 5) return false;
         const quad = [4]Pt{ q[0], q[1], q[2], q[q.len - 2] };
-        try emitSolid(w, "0", nodeLineweight(cx.stream, e, ctx.class_record), 7, &quad, 0, ctx.gen, sc.owner);
+        try emitSolid(w, "0", nodeLineweight(cx.stream, e, ctx.class_record), 7, &quad, ctx.plan_z, ctx.gen, sc.owner);
         for (quad) |p| try growRec(ctx.bbox, ctx.ext, p.x, p.y);
         cx.c.entities += 1;
         return true;
@@ -3637,24 +3779,27 @@ pub const Complete = struct {
         const cr = ctx.class_record;
         var tbuf: [64]u8 = undefined;
         const text = if (e.td == 10 and fr.dim != 0) dimensionText(&tbuf, stream, cx.tree, fr.dim, e, cx.k, ctx.feet_inches, true) else null;
+        // An object on a working plane keeps z 0, as on the layer walk (`model2d`).
+        const plan_z = ctx.plan_z;
+        defer ctx.plan_z = plan_z;
+        if (onWorkingPlane(stream, e.off)) ctx.plan_z = 0;
         // The arcs an angular dimension stores do not draw its measured side; the export draws
         // that arc in their place (`writeAngularArc`).
         if (e.td == 6 and fr.dim != 0) if (cx.tree.by_off.get(fr.dim)) |di| if (angularDimension(stream, cx.tree, di, cx.k) != null) return cx.decline(.dimension_arc);
         if (zeroLine(stream, e, cx.k)) return cx.decline(.zero_length);
-        if (try emitBlockCurve(w, ctx, e, sc.owner)) |n| {
+        if (try emitBlockCurve(w, ctx, e, sc.owner, true)) |n| {
             cx.c.entities += n;
             return .written;
         }
         var corners: [4]Pt = undefined;
         if (ctx.fills and foregroundBox(stream, e, cx.k, &corners)) {
-            try emitSolid(w, "0", nodeLineweight(stream, e, cr), 7, &corners, 0, ctx.gen, sc.owner);
+            try emitSolid(w, "0", nodeLineweight(stream, e, cr), 7, &corners, ctx.plan_z, ctx.gen, sc.owner);
             for (corners) |p| try growRec(ctx.bbox, ctx.ext, p.x, p.y);
             cx.c.entities += 1;
             return .written;
         }
         if (cx.omit_hidden_layers and e.td == 5 and try cx.blackSolid(w, sc, e)) return .written;
-        const white = if (cx.omit_hidden_layers and e.td == 6) cx.colours else null;
-        const fills = if (text != null) 0 else try emitBlockMask(w, ctx, e, sc.owner, white) + try emitBlockHatch(w, ctx, e, sc.owner);
+        const fills = if (text != null) 0 else try emitBlockMask(w, ctx, e, sc.owner, null) + try emitBlockHatch(w, ctx, e, sc.owner);
         cx.c.entities += fills;
         if (unstrokedLine(stream, e, cr)) return if (fills != 0) .written else cx.decline(.unstroked);
         if (fills != 0 and unstroked(stream, e, cr)) return .written;
@@ -3684,7 +3829,7 @@ pub const Complete = struct {
             },
         };
         // Everything in a dimension's `*D` block is ByBlock, 62 0, as Vectorworks writes it.
-        if (try emitNode(w, src, at, text, "0", lw, if (fr.dim != 0) Pen{ .vw = 0, .aci = 0, .rgb = null } else nodePen(stream, e, cr), cx.omit_hidden_layers, ctx.points, ctx.nn, ctx.bbox, ctx.ext, ctx.size_bad, ctx.curve_bad, ctx.gen, cx.k, ctx.ascent, 0, sc.owner, false)) {
+        if (try emitNode(w, src, at, text, "0", lw, if (fr.dim != 0) Pen{ .vw = 0, .aci = 0, .rgb = null } else nodePen(stream, e, cr), cx.omit_hidden_layers, ctx.points, ctx.nn, ctx.bbox, ctx.ext, ctx.size_bad, ctx.curve_bad, ctx.gen, cx.k, ctx.ascent, ctx.plan_z, sc.owner, false)) {
             if (lw == -3) ctx.lw_unknown.* += 1;
             cx.c.entities += 1;
             return .written;
@@ -3719,6 +3864,7 @@ pub const Complete = struct {
                 }
                 var e = Edge{ .owner = 0, .off = off, .td = td, .size = std.mem.readInt(u32, stream[off..][0..4], .little) };
                 if (td == 5 and e.size >= 144) e.frame_at = planeFrameAt(stream, cx.plane_table, off) orelse 0;
+                if (td == 3 and e.size == 188) e.frame_at = tiltedFrameAt(stream, cx.plane_table, off) orelse 0;
                 const hide = fr.class_hidden or (cx.classHidden(off) orelse false) or (td == boundary_rep_node and cx.csgBodyHidden(ci));
                 cx.up_hidden = fr.class_hidden;
                 if (td == 15 or td == parametric_node or complete3d(td)) {
@@ -3756,15 +3902,19 @@ pub const Complete = struct {
                     if (td == 11) {
                         if (sc.block != null and fr.node == sc.root and tree.td[sc.root] == 16 and componentGroup(stream, off)) nf.alternate = true;
                         if (tree.td[sc.root] == parametric_node and componentGroup(stream, off)) nf.component = true;
-                        if (cx.omit_hidden_layers and fr.node == sc.root and tree.td[sc.root] == parametric_node and holdsPlugin(tree, sc.root)) nf.alternate = true;
+                        if (fr.node == sc.root and tree.td[sc.root] == parametric_node and holdsPlugin(tree, sc.root)) nf.alternate = true;
                         if (tree.td[sc.root] == parametric_node and pluginDataGroup(tree, stream, ci)) nf.data = true;
                         nf.wall = false;
                         nf.wall_products = false;
                         // The match reference writes a drawn td11 inside a plug-in or symbol
                         // block as its own Group block; one plug-in measured places 218.
                         // The `*D` block of a dimension holds the entities of its group flat.
+                        // A group that holds 3D in a hybrid symbol draws its 2D beside the 3D: the
+                        // match reference writes the 16 boxes of one such group (with its 3 solids)
+                        // and the 6 outlines and masks of another (with its 93) in their Group
+                        // blocks. The symbol's own 2D, outside such groups, stays its plan view.
                         if (cx.omit_hidden_layers and sc.block != null and tree.td[sc.root] != 63 and !nf.alternate and !nf.component and !nf.data and !(hide and cx.omit_hidden) and cx.groupContent(ci, true)) {
-                            try cx.group(w, sc, ci, e, hide, nf.hybrid);
+                            try cx.group(w, sc, ci, e, hide, nf.hybrid and !(tree.td[sc.root] == 16 and cx.has3d[ci]));
                             continue;
                         }
                     } else {
@@ -3986,6 +4136,10 @@ pub const Complete = struct {
         }
         g.value_ptr.* = cx.parts.items.len;
         try cx.parts.append(cx.gpa, .{ .off = tag.off, .td = tag.td, .scope = tag.scope, .scope_kind = kind, .count = n });
+        if (n != 0 and tag.td == 21 and curveVertex(cx.stream, tag.off) and std.mem.indexOf(u8, src, "0\nSPLINE\n") == null) {
+            const a = try cx.approximated.getOrPut(cx.gpa, tag.off);
+            if (!a.found_existing) try cx.diags.append(cx.gpa, .{ .code = .approximated_2d, .off = tag.off, .td = tag.td, .detail = "curve_as_corners" });
+        }
     }
 
     pub fn emitTo(cx: *Complete, w: anytype, fr: CompleteFrame, sc: *const CompleteScope, ci: u32, e: Edge) !void {
@@ -3997,11 +4151,12 @@ pub const Complete = struct {
             cx.c.alternate_2d += 1;
             return;
         }
-        // A `gtap` or `gorp` group of a plug-in writes no 2D in the match export. A
-        // section-elevation line measured holds a td5 triangle, a td6 circle and a td2 line in
-        // a gorp group and a td21 in a gtap group. Its reference block holds only the direct td2
-        // and the two untagged groups.
-        if (cx.omit_hidden_layers and fr.data and !fr.component) {
+        // A `gtap` or `gorp` group or a component group of a plug-in writes no 2D in the match
+        // export. A section-elevation line measured holds a td5 triangle, a td6 circle and a td2
+        // line in a gorp group and a td21 in a gtap group. Its reference block holds only the
+        // direct td2 and the two untagged groups. Its two component groups, tagged `gles` and
+        // `gbfi`, hold 10 td2, 2 td5 and 8 td6, and the reference block holds none of them.
+        if (cx.omit_hidden_layers and fr.data) {
             cx.c.alternate_2d += 1;
             return;
         }
@@ -4067,8 +4222,8 @@ pub const Complete = struct {
                 try cx.skip(li, .hidden_layer);
                 continue;
             }
-            const sc = CompleteScope{ .layer = L, .root = li, .owner = H_BR_MODEL, .layer_z = L.z * cx.k, .plan = cx.plan_layers and topPlanLayer(L, cx.omit_hidden_layers), .turned = cx.omit_hidden_layers and turnedView(L.view) };
-            cx.layer_scale = if (L.node + layer_scale_at + 8 <= cx.stream.len) coord(cx.stream, L.node + layer_scale_at) else 1;
+            const sc = CompleteScope{ .layer = L, .root = li, .owner = H_BR_MODEL, .layer_z = L.z * cx.k, .plan = cx.plan_layers and topPlanLayer(L, cx.omit_hidden_layers, cx.sheet_active), .turned = cx.omit_hidden_layers and cx.sheet_active and turnedView(L.view) };
+            cx.layer_scale = main.layerScale(cx.stream, L.node);
             const pl = (try cx.viewPlacement(L, li)) orelse {
                 try cx.walk(ent, &sc, sc.turned);
                 continue;
@@ -4094,7 +4249,7 @@ pub const Complete = struct {
             try writeBlockHeader(blks, &cx.blocks.items[bi]);
             if (cx.group_bodies.get(bi)) |body| {
                 try blks.writeAll(body);
-                if (cx.attdef_of.get(bi)) |di| try cx.writeBlockAttdefs(blks, &cx.blocks.items[bi], di);
+                if (cx.attdef_of.get(bi)) |di| _ = try cx.writeBlockAttdefs(blks, &cx.blocks.items[bi], di);
                 try writeBlockEnd(blks, &cx.blocks.items[bi]);
                 continue;
             }
@@ -4115,7 +4270,7 @@ pub const Complete = struct {
             b.box3 = box3;
             b.ext_lo = lo;
             b.ext_hi = ext.prims.items.len;
-            if (cx.attdef_of.get(bi)) |di| try cx.writeBlockAttdefs(blks, b, di);
+            if (cx.attdef_of.get(bi)) |di| b.attdefs = try cx.writeBlockAttdefs(blks, b, di);
             try writeBlockEnd(blks, b);
         }
         for (views.items) |*v| try cx.writeLayerView(ent, blks, ext, v);
@@ -4126,10 +4281,15 @@ pub const Complete = struct {
         cx.dctx.layer = "0";
     }
 
-    /// The `ATTDEF`s of block `b`, as `blockAttdefs` writes them.
-    pub fn writeBlockAttdefs(cx: *Complete, w: anytype, b: *const BlockDef, di: [2]u32) !void {
+    /// The `ATTDEF`s of block `b`, as `blockAttdefs` writes them. With `--classes-as-layers`, the
+    /// `ATTDEF`s take the class layer of `di[0]`, as Vectorworks writes them.
+    pub fn writeBlockAttdefs(cx: *Complete, w: anytype, b: *const BlockDef, di: [2]u32) !usize {
         const ctx = cx.dctx;
-        cx.attdefs += try blockAttdefs(w, cx.gpa, cx.stream, cx.tree, ctx.formats, ctx.att_missing_format, b, di, cx.k, ctx.gen);
+        const C = try cx.lr.blockTarget(cx.gpa, cx.stream, cx.tree.off[di[0]], pluginAbove(cx.tree, di[0]));
+        const n = try blockAttdefs(w, cx.gpa, cx.stream, cx.tree, ctx.formats, ctx.att_missing_format, b, di, if (C) |c| c.name() else "0", cx.k, ctx.gen);
+        if (C) |c| c.written += n;
+        cx.attdefs += n;
+        return n;
     }
 
     /// The placement of design layer `L` by its view matrix, or null when `view_rule` leaves the
@@ -4206,6 +4366,29 @@ pub const Complete = struct {
             cx.up_hidden = false;
             try cx.row(idx, .object, &none, null, .unreached, null, try cx.unreachedDetail(idx), null);
         }
+        var reached_images: std.AutoHashMapUnmanaged(usize, void) = .empty;
+        defer reached_images.deinit(cx.gpa);
+        for (cx.parts.items) |p| if (p.td == unsup_nodes.paint_type and p.count != 0) try reached_images.put(cx.gpa, p.off, {});
+        for (cx.rows.items) |r| if (r.td == unsup_nodes.paint_type) try reached_images.put(cx.gpa, r.off, {});
+        var exported_roots: std.AutoHashMapUnmanaged(u32, void) = .empty;
+        defer exported_roots.deinit(cx.gpa);
+        for (cx.layers) |L| if (!(cx.omit_hidden_layers and L.hidden)) if (tree.by_off.get(L.node)) |li| try exported_roots.put(cx.gpa, li, {});
+        for (cx.sheets) |L| if (tree.by_off.get(L.node)) |li| try exported_roots.put(cx.gpa, li, {});
+        for (cx.roots.items) |r| try exported_roots.put(cx.gpa, r, {});
+        for (cx.plan_blocks) |b| if (!b.inlined) {
+            const off = if (b.container) @as(?usize, @intCast(b.addr)) else cx.def_offs.get(b.addr);
+            if (off) |o| if (tree.by_off.get(o)) |r| try exported_roots.put(cx.gpa, r, {});
+        };
+        for (tree.td, tree.off, 0..) |td, off, i| {
+            if (td != unsup_nodes.paint_type or reached_images.contains(off)) continue;
+            const idx: u32 = @intCast(i);
+            const scope = scopeNode(tree, idx) orelse continue;
+            if (!exported_roots.contains(scope)) continue;
+            if (cx.omit_hidden and hiddenBelow(tree, cx, idx, scope)) continue;
+            const none = CompleteScope{ .root = idx, .owner = 0 };
+            cx.up_hidden = false;
+            try cx.row(idx, .graphic, &none, null, .unreached, null, try cx.unreachedDetail(idx), null);
+        }
         const world = try worldPlacements(cx.gpa, cx.blocks.items.len, cx.placements.items);
         defer cx.gpa.free(world);
         const occurrences = try worldOccurrences(cx.gpa, cx.arena.allocator(), cx.blocks.items.len, cx.placements.items);
@@ -4250,6 +4433,7 @@ pub const Complete = struct {
         }
         try cx.diags.append(cx.gpa, .{ .code = .view_visibility_undecoded, .off = 0, .td = 0, .detail = "saved views and viewport class overrides" });
         if (cx.vw2008) try cx.vw2008Rows();
+        try cx.unknownLayers();
         try cx.unknownClasses();
         std.mem.sort(export_report.Row, cx.rows.items, {}, struct {
             pub fn lt(_: void, x: export_report.Row, y: export_report.Row) bool {
@@ -4261,6 +4445,22 @@ pub const Complete = struct {
                 return x.off < y.off or (x.off == y.off and x.scope < y.scope);
             }
         }.lt);
+    }
+
+    /// A `layer_visibility_unknown` diagnostic for each Pascal layer record whose `i16` at
+    /// `+268` holds a value other than `0` and `-1`, in stream order.
+    pub fn unknownLayers(cx: *Complete) !void {
+        const a = cx.arena.allocator();
+        for (cx.tree.off, cx.tree.td) |off, td| {
+            if (td != 31) continue;
+            const v = pascalLayerUnknownVisibility(cx.stream, off) orelse continue;
+            const size = @min(@as(usize, std.mem.readInt(u32, cx.stream[off..][0..4], .little)), cx.stream.len - off);
+            const ln = findLayerName(cx.stream, off, size).?;
+            var raw: [layer_name_bytes]u8 = undefined;
+            const ref = if (off + 0x1c <= cx.stream.len) std.mem.readInt(u16, cx.stream[off + 0x1a ..][0..2], .little) else 0;
+            const detail = try std.fmt.allocPrint(a, "layer {d} {s}. +268 holds {d}; treated as visible", .{ ref, ln.utf8(&raw), v });
+            try cx.diags.append(cx.gpa, .{ .code = .layer_visibility_unknown, .off = off, .td = 31, .detail = detail });
+        }
     }
 
     /// A `class_visibility_unknown` diagnostic for each class record whose visibility is not
@@ -4525,7 +4725,7 @@ const PlanWriter = struct {
             if (!isGraphic(ch.td) or census3d(ch.td)) continue;
             const a = switch (ch.td) {
                 15 => symbolDefAddr(pw.stream, pw.ref_off, pw.ref_entries, ch.off),
-                11 => addrOf(pw.stream, pw.ref_off, pw.ref_entries, ch.off),
+                11 => addrOf(pw.stream, pw.ref_off, pw.ref_entries, ch.off) orelse pw.childOwner(ch.off),
                 else => return true,
             } orelse continue;
             if (try pw.planDrawsIn(a, depth + 1, seen)) return true;
@@ -4534,14 +4734,31 @@ const PlanWriter = struct {
         return false;
     }
 
-    /// The block of the plug-in at `off`. With `--match-vectorworks` a new block takes the
-    /// name of the plug-in type, as `Complete.pluginBlock` does.
+    /// The owner address that the children of node `off` carry at `+0x26`, which is how
+    /// `edges` lists them. A group in a symbol definition can have no reference-list entry,
+    /// and its children still name it as their owner. The td76 records and the end mark are
+    /// passed over.
+    fn childOwner(pw: *const PlanWriter, off: usize) ?u64 {
+        const i = pw.tree.by_off.get(off) orelse return null;
+        var it = pw.tree.children(i);
+        while (it.next_()) |ci| {
+            const td = pw.tree.td[ci];
+            if (td == 0 or td == 76) continue;
+            const o = pw.tree.off[ci];
+            if (o + 0x2e > pw.stream.len) return null;
+            const a = std.mem.readInt(u64, pw.stream[o + 0x26 ..][0..8], .little);
+            return if (a == 0) null else a;
+        }
+        return null;
+    }
+
+    /// The block of the plug-in at `off`. In the complete export a new block takes the name of
+    /// the plug-in type, as `Complete.pluginBlock` does.
     pub fn pluginBlock(pw: *PlanWriter, off: usize) !usize {
         const known = pw.container_index.contains(off);
         const bi = try ensurePluginBlock(pw.gpa, &pw.blocks, &pw.container_index, pw.name_table, pw.stream, off, pw.gen);
         if (known) return bi;
-        const cx = pw.cx orelse return bi;
-        if (!cx.omit_hidden_layers) return bi;
+        if (pw.cx == null) return bi;
         const ci = pw.tree.by_off.get(off) orelse return bi;
         typeNameBlock(pw.blocks.items, &.{}, pw.stream, pw.tree, &pw.formats, ci, &pw.blocks.items[bi]);
         return bi;
@@ -4585,16 +4802,23 @@ const PlanWriter = struct {
         return fr.wall and pw.cx != null and wallLineWrapper(pw.tree, ch.off);
     }
 
-    /// The children of frame `fr`. The children of a roof face are its td21 outline and its
-    /// td11 groups. The references of building.roof.hip and building.roof.two_edges draw
-    /// both. The face's td5 holds the corners of its td21, and its td84 is the 3D body.
+    /// The children of frame `fr`. The children of a roof face are its outline, its td10 texts
+    /// and its td11 groups. The outline is its td21, or, when it has none, its td3 or td5. The
+    /// references of building.roof.hip and building.roof.two_edges draw the td21 and the groups;
+    /// there the face's td5 holds the corners of its td21. A floor plan measured has faces whose
+    /// outline is a td3 or td5, and Vectorworks draws it, and a text, beside the group. The
+    /// face's td84 is the 3D body.
     pub fn frameChildren(pw: *PlanWriter, fr: Frame, buf: []Edge) []const Edge {
         if (fr.face == Tree.no_node) return childrenOf(pw.edges, fr.addr);
+        var polyline = false;
+        var scan = pw.tree.children(fr.face);
+        while (scan.next_()) |ci| polyline = polyline or pw.tree.td[ci] == 21;
         var n: usize = 0;
         var it = pw.tree.children(fr.face);
         while (it.next_()) |ci| {
             const td = pw.tree.td[ci];
-            if (td != 11 and td != 21) continue;
+            const outline = td == 21 or (!polyline and (td == 3 or td == 5));
+            if (!outline and td != 10 and td != 11) continue;
             if (n == buf.len) {
                 continue;
             }
@@ -4605,14 +4829,16 @@ const PlanWriter = struct {
         return buf[0..n];
     }
 
-    /// The tree index of roof face `ch` (td71) when it has no address and the complete export
-    /// writes its plan. The faces of building.roof.hip and building.roof.two_edges have none.
+    /// The tree index of roof face `ch` (td71), whose plan comes from its tree children
+    /// (`frameChildren`). The faces of building.roof.hip and building.roof.two_edges have no
+    /// address. Those of a floor plan measured have one, and the walk by address wrote their
+    /// outline but not the group whose outline Vectorworks draws.
     pub fn roofFace(pw: *const PlanWriter, ch: Edge) ?u32 {
-        if (ch.td != 71 or addrOf(pw.stream, pw.ref_off, pw.ref_entries, ch.off) != null) return null;
+        if (ch.td != 71) return null;
         return pw.tree.by_off.get(ch.off);
     }
 
-    /// Whether `ch` is a roof (td83) with a face that `roofFace` admits. Roofs whose faces
+    /// Whether `ch` is a roof (td83) with a face that has no address. Roofs whose faces
     /// have an address keep the LINEs of their td2.
     pub fn bareRoof(pw: *const PlanWriter, ch: Edge) bool {
         if (ch.td != 83) return false;
@@ -4621,12 +4847,15 @@ const PlanWriter = struct {
         while (it.next_()) |ci| {
             if (pw.tree.td[ci] != 71) continue;
             const off = pw.tree.off[ci];
-            if (pw.roofFace(.{ .owner = 0, .off = off, .td = 71, .size = std.mem.readInt(u32, pw.stream[off..][0..4], .little) }) != null) return true;
+            if (addrOf(pw.stream, pw.ref_off, pw.ref_entries, off) == null) return true;
         }
         return false;
     }
+    /// The frame of roof face `face` below frame `fr`. A face takes `groups` from `fr`, as a td11
+    /// does, so the drawn-text rule writes the text of a face on a layer: a floor plan measured
+    /// has one, which Vectorworks writes. A face in a roof (td83) takes false from the roof.
     pub fn faceFrame(fr: Frame, face: u32) Frame {
-        return .{ .addr = 0, .depth = fr.depth + 1, .groups = false, .wall_products = false, .wall = false, .face = face };
+        return .{ .addr = 0, .depth = fr.depth + 1, .groups = fr.groups, .wall_products = false, .wall = false, .face = face };
     }
 
     /// Count one INSERT of group `off`. A `numbered` group takes a `groupPlaceholder` name, which
@@ -4780,6 +5009,35 @@ const PlanWriter = struct {
         try cx.tagged(w, paper, null, tag, .sheet_layer);
     }
 
+    /// The td14 image `ch` on sheet layer `L` as one `IMAGE` on its class layer, written by
+    /// `Complete.image` as on a design layer. The caller moves it to paper space. The model
+    /// extents stay as they were, as for the other paper-space entities. When the node does not
+    /// decode or `Complete.image` declines it, an `omitted` `graphic` row with the refusal
+    /// detail is added, as on a design layer.
+    fn paperImage(pw: *PlanWriter, w: *std.Io.Writer, L: *DxfLayer, ch: Edge, layer_z: f64) !void {
+        const cx = pw.cx orelse return;
+        const sc = CompleteScope{ .layer = L, .root = 0, .owner = H_BR_MODEL, .layer_z = layer_z };
+        const wrote = switch (unsup_nodes.decodeAt(pw.stream, ch.off, .{ .plane_table = pw.plane_table })) {
+            .image => |m| blk: {
+                const T = try pw.lr.target(pw.gpa, pw.stream, ch, L);
+                const bbox = cx.bbox;
+                defer cx.bbox = bbox;
+                if (!try cx.image(w, &sc, ch, m, T.name(), H_BR_MODEL, true)) break :blk false;
+                pw.written[unsup_nodes.paint_type] += 1;
+                pw.lr.wrote(T, L, unsup_nodes.paint_type);
+                pw.total += 1;
+                break :blk true;
+            },
+            else => false,
+        };
+        if (wrote) return;
+        const ci = pw.tree.by_off.get(ch.off) orelse return;
+        var detail = Complete.unmappedDetail(unsup_nodes.paint_type);
+        if (try cx.unsupportedRefusal(ch.off)) |why| detail = try std.fmt.allocPrint(cx.arena.allocator(), "{s}. unsupported_nodes {s}", .{ detail, why });
+        cx.up_hidden = false;
+        try cx.row(ci, .graphic, &sc, L.name(), .omitted, .missing_dxf_mapping, detail, null);
+    }
+
     /// Sheet viewport `ch` (td122) as a `VIEWPORT` on its class layer and its border on the
     /// off layer `_Viewport_Crop`. The caller moves both to paper space.
     pub fn emitViewport(pw: *PlanWriter, w: *std.Io.Writer, L: *DxfLayer, ch: Edge) !void {
@@ -4798,6 +5056,7 @@ const PlanWriter = struct {
     /// of its own goes on the stack.
     pub fn emitChild(pw: *PlanWriter, w: *std.Io.Writer, L: *DxfLayer, fr: Frame, ch: Edge, layer_z: f64) !void {
         if (pw.paper and ch.td == 122) return pw.emitViewport(w, L, ch);
+        if (pw.paper and ch.td == unsup_nodes.paint_type) return pw.paperImage(w, L, ch, layer_z);
         if (pw.plan_only and census3d(ch.td)) return;
         if (pw.preserveGroup(fr, ch) or (ch.td == 11 and fr.face != Tree.no_node)) {
             if (pw.container_index.get(ch.off)) |bi| {
@@ -5027,36 +5286,37 @@ const PlanWriter = struct {
         if (fr.wall and pw.cx != null and wallWeightless(pw.stream, ch, pw.class_record)) {
             return;
         }
-        if (fr.wall and pw.cx != null and (ch.td == 5 or ch.td == 21) and (wallOutline(pw.stream, ch) or unstroked(pw.stream, ch, pw.class_record))) {
-            const plain = !pw.fills or wallOutline(pw.stream, ch);
-            const mask = if (plain) null else wallMask(pw.stream, ch, pw.k, pw.class_record, pw.mask_points);
-            if (mask) |q| {
-                const T = try pw.lr.target(pw.gpa, pw.stream, ch, L);
-                const z: Z = .{ .v = if (pw.opts.matchStyle() and !onWorkingPlane(pw.stream, ch.off)) layer_z else 0 };
-                if (try emitNodeWipeout(w, pw.stream, ch, T.name(), nodeLineweight(pw.stream, ch, pw.class_record), q, z, pw.gen, H_BR_MODEL)) {
+        if (if (fr.wall and pw.cx != null) wallComponent(pw.stream, ch, pw.k, pw.class_record, pw.mask_points, pw.fills) else null) |piece| {
+            const z: f64 = if (pw.opts.matchStyle() and !onWorkingPlane(pw.stream, ch.off)) layer_z else 0;
+            switch (piece) {
+                .mask => |q| {
+                    const T = try pw.lr.target(pw.gpa, pw.stream, ch, L);
+                    if (!try emitNodeWipeout(w, pw.stream, ch, T.name(), nodeLineweight(pw.stream, ch, pw.class_record), q, .{ .v = z }, pw.gen, H_BR_MODEL)) return;
                     for (q) |p| bboxGrow(&pw.bbox, p.x, p.y);
                     pw.masked += 1;
-                    pw.total += 1;
-                    pw.cx.?.planZ(L, layer_z, ch.off);
-                    return;
-                }
+                },
+                .solid => |q| {
+                    const T = try pw.lr.target(pw.gpa, pw.stream, ch, L);
+                    try emitSolid(w, T.name(), nodeLineweight(pw.stream, ch, pw.class_record), 255, q, z, pw.gen, H_BR_MODEL);
+                    for (q) |p| bboxGrow(&pw.bbox, p.x, p.y);
+                },
+                .hatch => |q| {
+                    const T = try pw.lr.target(pw.gpa, pw.stream, ch, L);
+                    try emitHatch(w, T.name(), q, z, white_pattern_fill, pw.gen, H_BR_MODEL);
+                    try growPolyline(&pw.bbox, null, q[0 .. q.len - 1], true);
+                },
+                .none => return,
             }
-            if (if (plain) null else wallPatternSolid(pw.stream, ch, pw.k, pw.class_record, pw.mask_points)) |q| {
-                const T = try pw.lr.target(pw.gpa, pw.stream, ch, L);
-                try emitSolid(w, T.name(), nodeLineweight(pw.stream, ch, pw.class_record), 255, q, if (pw.opts.matchStyle() and !onWorkingPlane(pw.stream, ch.off)) layer_z else 0, pw.gen, H_BR_MODEL);
-                for (q) |p| bboxGrow(&pw.bbox, p.x, p.y);
-                pw.total += 1;
-                pw.cx.?.planZ(L, layer_z, ch.off);
-                return;
-            }
+            pw.total += 1;
+            pw.cx.?.planZ(L, layer_z, ch.off);
             return;
         }
         const bezier = bezierSpline(pw.stream, pw.plane_table, ch, pw.k, pw.points);
-        const cubic = if (bezier == null) cubicSpline(pw.stream, ch, pw.k, pw.points) else null;
-        const open = if (bezier == null and cubic == null) openPolylineSpline(pw.stream, ch, pw.k, pw.points) else null;
-        if (bezier orelse cubic orelse open) |curve| {
+        const cubic = if (bezier == null) cubicSpline(pw.stream, ch, pw.k, pw.points) orelse openCubicSpline(pw.stream, ch, pw.k, pw.points) else null;
+        const spans = if (bezier == null and cubic == null) polylineSpanSpline(pw.stream, ch, pw.k, pw.points) else null;
+        if (bezier orelse cubic orelse spans) |curve| {
             const T = try pw.lr.target(pw.gpa, pw.stream, ch, L);
-            if (if (pw.fills) maskOutline(pw.stream, ch, pw.k, pw.class_record, .model, null, pw.mask_points) else null) |q| {
+            if (if (pw.fills) maskOutline(pw.stream, ch, pw.k, pw.class_record, null, pw.mask_points) else null) |q| {
                 const z: Z = .{ .v = if (pw.opts.matchStyle() and !onWorkingPlane(pw.stream, ch.off)) layer_z else 0 };
                 if (try emitNodeWipeout(w, pw.stream, ch, T.name(), nodeLineweight(pw.stream, ch, pw.class_record), q, z, pw.gen, H_BR_MODEL)) {
                     for (q) |p| bboxGrow(&pw.bbox, p.x, p.y);
@@ -5141,7 +5401,7 @@ const PlanWriter = struct {
             pw.total += 1;
             if (pw.cx != null and (ch.td == 2 or ch.td == 6)) {
                 if (endMarkers(pw.stream, pw.tree, ch.off)) |ms| {
-                    const scale = if (L.node + layer_scale_at + 8 <= pw.stream.len) coord(pw.stream, L.node + layer_scale_at) else 1;
+                    const scale = main.layerScale(pw.stream, L.node);
                     const mz: Z = .{ .v = if (pw.opts.matchStyle() and !onWorkingPlane(pw.stream, ch.off)) layer_z else 0 };
                     pw.total += try writeEndMarkers(w, pw.stream, ch, ms, T.name(), nodeLineweight(pw.stream, ch, pw.class_record), nodePen(pw.stream, ch, pw.class_record), pw.opts.matchStyle(), pw.k, scale, mz, pw.gen, &pw.nn, H_BR_MODEL);
                 }
@@ -5251,7 +5511,7 @@ const PlanWriter = struct {
                 const at_definition = top == pw.blocks.items[scanned].addr;
                 for (childrenOf(pw.edges, top)) |ch| {
                     if (ch.td == 11 and at_definition and !pw.blocks.items[scanned].parametric) {
-                        if (drawnDefinitionGroup(pw.stream, pw.tree, ch.off)) {
+                        if (drawnDefinitionGroup(pw.stream, pw.tree, ch.off, pw.opts.matchStyle())) {
                             const bi = try ensureContainerBlock(pw.gpa, &pw.blocks, &pw.container_index, pw.name_table, pw.stream, ch.off, pw.gen);
                             pw.blocks.items[bi].instances += 1;
                             pw.blocks.items[bi].inlined = pw.inline_groups.contains(ch.off);
@@ -5301,6 +5561,7 @@ const PlanWriter = struct {
     /// Write each block body to `blks` and its extent primitives to `ext`.
     pub fn writeBlockBodies(pw: *PlanWriter, blks: *std.Io.Writer, ext: *ExtRec) !void {
         var dctx = DefWalk{
+            .cx = pw.cx,
             .fills = pw.fills,
             .acis = pw.opts.acis,
             .match = pw.opts.matchStyle(),
@@ -5391,16 +5652,15 @@ const PlanWriter = struct {
             bboxGrow(&pw.blk_bbox, b.bbox[0], b.bbox[1]);
             bboxGrow(&pw.blk_bbox, b.bbox[2], b.bbox[3]);
             if (pw.cx) |cx| {
-                const di: ?[2]u32 = if (pw.attdef_of.get(bi)) |ci| .{ ci, ci } else if (cx.omit_hidden_layers) null else try pw.symbolAttdefs(b);
-                if (di) |d| b.attdefs = try blockAttdefs(blks, pw.gpa, pw.stream, pw.tree, &pw.formats, &pw.att_missing_format, b, d, pw.k, pw.gen);
-                cx.attdefs += b.attdefs;
+                const di: ?[2]u32 = if (pw.attdef_of.get(bi)) |ci| .{ ci, ci } else try pw.symbolAttdefs(b);
+                if (di) |d| b.attdefs = try cx.writeBlockAttdefs(blks, b, d);
             }
             try writeBlockEnd(blks, b);
             b.text_hi = blks.end;
             for (groups.items) |g| {
                 try writeBlockHeader(blks, &g.def);
                 try PlanWriter.tagBody(pw.tree, pw.cx.?, blks, g.text, g.node);
-                if (groupOwnsRecords(pw.tree, g.node)) pw.cx.?.attdefs += try blockAttdefs(blks, pw.gpa, pw.stream, pw.tree, &pw.formats, &pw.att_missing_format, &g.def, .{ g.node, g.node }, pw.k, pw.gen);
+                if (groupOwnsRecords(pw.tree, g.node)) _ = try pw.cx.?.writeBlockAttdefs(blks, &g.def, .{ g.node, g.node });
                 try writeBlockEnd(blks, &g.def);
                 try group_defs.append(pw.gpa, g.def);
                 pw.gpa.free(g.text);
@@ -5467,14 +5727,18 @@ const PlanWriter = struct {
             };
             var block_off: [@as(DxfLayer, .{}).buf.len]u8 = undefined;
             var block_layer: ?[]const u8 = null;
-            if ((hiddenBelow(tree, cx, i, s) or hiddenLayerScope(tree, cx, s)) and hasLayer0(seg)) {
+            const hid_below = hiddenBelow(tree, cx, i, s);
+            const hid_layer = hiddenLayerScope(tree, cx, s);
+            if ((hid_below or hid_layer) and hasLayer0(seg)) {
                 if (cx.omit_hidden) continue;
-                const A = try cx.lr.archive(cx.gpa, "0");
+                const hc = if (hid_below and !hid_layer and cx.freeze_hidden) cx.hiddenClass(i) else null;
+                const A = if (hc) |cn| try cx.lr.frozenLayer(cx.gpa, cn) else try cx.lr.archive(cx.gpa, "0");
                 A.written += 1;
                 @memcpy(block_off[0..A.len], A.name());
                 block_layer = block_off[0..A.len];
             } else if (hasLayer0(seg)) {
-                if (try cx.lr.blockTarget(cx.gpa, cx.stream, off, pluginAbove(tree, i))) |C| {
+                const plug = if (tree.td[i] == unsup_nodes.paint_type) null else pluginAbove(tree, i);
+                if (try cx.lr.blockTarget(cx.gpa, cx.stream, off, plug)) |C| {
                     C.written += 1;
                     @memcpy(block_off[0..C.len], C.name());
                     block_layer = block_off[0..C.len];
@@ -5500,8 +5764,7 @@ fn hiddenBelow(tree: *const Tree, cx: *const Complete, i: u32, s: u32) bool {
 /// writes a group there as a 'Group' block, whose entities go on `0 (hidden)`.
 fn hiddenLayerScope(tree: *const Tree, cx: *const Complete, s: u32) bool {
     if (cx.omit_hidden_layers or tree.td[s] != 31) return false;
-    const o = tree.off[s];
-    return o + layer_hidden_at + 2 <= cx.stream.len and std.mem.readInt(i16, cx.stream[o + layer_hidden_at ..][0..2], .little) == -1;
+    return layerHidden(cx.stream, tree.off[s]);
 }
 
 /// The stream offset of the nearest plug-in that holds node `i` inside its td31 or td16.
@@ -5628,23 +5891,22 @@ fn threeDBlockName(n: []const u8) bool {
 /// `VWX_SOURCE` node and scope offsets to `sources`. The text is DXF group pairs, a code line
 /// then a value line, as the export writes it.
 fn dropBlocks(gpa: Allocator, text: []const u8, names: []const []const u8, layers: *ArrayList([]const u8), sources: *ArrayList([2]usize)) ![]u8 {
+    if (names.len == 0) return gpa.dupe(u8, text);
     var out: ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
-    // The start of each record: a code line "0" at a pair boundary.
-    var starts: ArrayList(usize) = .empty;
-    defer starts.deinit(gpa);
-    var pos: usize = 0;
-    while (pos < text.len) {
-        const code_end = std.mem.indexOfScalarPos(u8, text, pos, '\n') orelse text.len;
-        const val_end = if (code_end < text.len) std.mem.indexOfScalarPos(u8, text, code_end + 1, '\n') orelse text.len else text.len;
-        if (std.mem.eql(u8, std.mem.trim(u8, text[pos..code_end], " "), "0")) try starts.append(gpa, pos);
-        pos = @min(text.len, val_end + 1);
-    }
-    try starts.append(gpa, text.len);
     var skip_to_endblk = false;
     var skip_attribs = false;
-    for (starts.items[0 .. starts.items.len - 1], starts.items[1..]) |a, b| {
-        const rec = text[a..b];
+    var a: usize = 0;
+    while (a < text.len) {
+        var pos = a;
+        while (pos < text.len) {
+            const code_end = std.mem.indexOfScalarPos(u8, text, pos, '\n') orelse text.len;
+            const val_end = if (code_end < text.len) std.mem.indexOfScalarPos(u8, text, code_end + 1, '\n') orelse text.len else text.len;
+            if (pos > a and std.mem.eql(u8, std.mem.trim(u8, text[pos..code_end], " "), "0")) break;
+            pos = @min(text.len, val_end + 1);
+        }
+        const rec = text[a..pos];
+        a = pos;
         const kind = groupValue(rec, "0") orelse "";
         if (skip_to_endblk) {
             if (std.mem.eql(u8, kind, "ENDBLK")) skip_to_endblk = false;
@@ -5664,7 +5926,7 @@ fn dropBlocks(gpa: Allocator, text: []const u8, names: []const []const u8, layer
             continue;
         }
         if (listed and std.mem.eql(u8, kind, "INSERT")) {
-            if (groupValue(rec, "8")) |l| try layers.append(gpa, l);
+            if (groupValue(rec, "8")) |l| try layers.append(gpa, try gpa.dupe(u8, l));
             if (sourceXdata(rec)) |src| try sources.append(gpa, src);
             skip_attribs = std.mem.eql(u8, groupValue(rec, "66") orelse "", "1");
             continue;
@@ -5719,7 +5981,10 @@ test "dropBlocks: a listed block goes with its body, each INSERT of it with its 
         "0\nINSERT\n8\nL (3D)\n66\n1\n2\nA (3D)\n1001\nVWX_SOURCE\n1071\n700\n1070\n15\n1071\n4\n1071\n0\n1071\n300\n0\nATTRIB\n8\nL\n0\nSEQEND\n8\nL\n" ++
         "0\nINSERT\n8\nL\n2\nB\n";
     var layers: ArrayList([]const u8) = .empty;
-    defer layers.deinit(gpa);
+    defer {
+        for (layers.items) |l| gpa.free(l);
+        layers.deinit(gpa);
+    }
     var sources: ArrayList([2]usize) = .empty;
     defer sources.deinit(gpa);
     const got = try dropBlocks(gpa, text, &.{"A (3D)"}, &layers, &sources);
@@ -5911,6 +6176,19 @@ test "classLayerRecord: a class name over 64 characters finds its layer, whose n
     try std.testing.expectEqual(@as(?usize, null), classLayerRecord(&stream, &.{0}, &classes, "Other"));
 }
 
+/// The `mesh_budget` detail of a td113 written at the last grid within its point budget:
+/// the tolerance it missed, the budget, and the deviation and point count it reached.
+pub fn budgetSagDetail(a: Allocator, tol: f64, limit: usize, budget: BSurfBudget, dev: f64, points: usize) ![]const u8 {
+    return std.fmt.allocPrint(a, "td113 tolerance_not_reached: the mesh within {d} mm needs more than {d} grid points. {d} is the {s} budget; written with {d} points at a sampled deviation of {e:.3} mm", .{ tol, limit, limit, @tagName(budget), points, dev });
+}
+
+test "budgetSagDetail names the missed tolerance, the budget and the reached deviation" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const got = try budgetSagDetail(arena.allocator(), 0.1, 16384, .face, 0.25, 12545);
+    try std.testing.expectEqualStrings("td113 tolerance_not_reached: the mesh within 0.1 mm needs more than 16384 grid points. 16384 is the face budget; written with 12545 points at a sampled deviation of 2.500e-1 mm", got);
+}
+
 /// The tolerance in mm of the B-surface, NURBS and XT face meshes: `acis_off_face_tol` with
 /// `--vw-acis=0` (`acis` false), where Vectorworks writes such faces as 3DFACEs, else
 /// `bsurf_mesh_tol`.
@@ -5962,10 +6240,12 @@ fn exportDxf(gpa: Allocator, io: Io, out: *Out, d: []const u8, outpath: []const 
     const stream = try main.decodeBodyLayout(gpa, d, &st, &dec, &lay);
     mdec.stop();
     // `decodeBody` returns the blocks that decoded before a Snappy fault, so the
-    // export goes on from a partial stream and `cmdDxf` returns this.
+    // export goes on from a partial stream and `cmdDxf` returns this. Below 0x58
+    // bytes the file cannot hold its own length, so it is a stub and exits 1, as
+    // `cmdDecode` and `decode --dump` do (`src/main.zig` exit status).
     if (st.reason.len != 0 or st.end != d.len) {
         if (!quiet) eprint(io, "vwx-export: dxf: the Snappy chain stopped at 0x{x:0>8} of 0x{x:0>8}: {s}\n", .{ st.end, d.len, st.reason });
-        incomplete.* = error.DecodeFailed;
+        incomplete.* = if (d.len < 0x58) error.FileTooSmall else error.DecodeFailed;
     }
 
     var mscan = tm.mark("index", stream.len);
@@ -6022,6 +6302,7 @@ fn exportDxf(gpa: Allocator, io: Io, out: *Out, d: []const u8, outpath: []const 
     }
     for (edges.items) |*e| {
         if (e.td == 5 and e.size >= 144) e.frame_at = planeFrameAt(stream, plane_table, e.off) orelse 0;
+        if (e.td == 3 and e.size == 188) e.frame_at = tiltedFrameAt(stream, plane_table, e.off) orelse 0;
     }
     std.mem.sort(Edge, edges.items, {}, edgeLess);
     if (!have_refs) {
@@ -6125,7 +6406,7 @@ fn exportDxf(gpa: Allocator, io: Io, out: *Out, d: []const u8, outpath: []const 
                         var L = DxfLayer{ .addr = a, .node = off };
                         L.z = ln.z;
                         L.view = ln.view;
-                        L.hidden = std.mem.readInt(i16, stream[off + layer_hidden_at ..][0..2], .little) == -1;
+                        L.hidden = !opts.all_design and layerHidden(stream, off);
                         var raw: [layer_name_bytes]u8 = undefined;
                         // Two layers with one name share a DXF layer, which is intended.
                         nameLayer(&L, ln.utf8(&raw), layers.items, sheets.items);
@@ -6389,6 +6670,7 @@ fn exportDxf(gpa: Allocator, io: Io, out: *Out, d: []const u8, outpath: []const 
         .images = .open(io, outpath, quiet),
     };
     defer cx.deinit();
+    dctx.cx = &cx;
     // Vectorworks writes the plan graphics of a visible Top/Plan layer. `PlanWriter` writes
     // them, and `cx` writes the 3D bodies of the layer. Objects of a hidden class go to `cx`.
     cx.plan_layers = true;
@@ -6397,7 +6679,7 @@ fn exportDxf(gpa: Allocator, io: Io, out: *Out, d: []const u8, outpath: []const 
     if (cx.omit_hidden) pw.probe.hidden_classes = &cx;
     var plan_roots: std.AutoHashMapUnmanaged(usize, void) = .empty;
     defer plan_roots.deinit(gpa);
-    for (layers.items) |*L| if (topPlanLayer(L, !opts.keep_hidden)) try plan_roots.put(gpa, L.node, {});
+    for (layers.items) |*L| if (topPlanLayer(L, !opts.keep_hidden, cx.sheet_active)) try plan_roots.put(gpa, L.node, {});
     for (edges.items) |e| if (e.td == parametric_node) if (tree.by_off.get(e.off)) |i| {
         const li = Complete.modelLayer(&tree, i) orelse continue;
         if (plan_roots.contains(tree.off[li]) and cx.plan3dOnly(i) and try pw.probe.draws(e.off, 0)) try cx.drawn_2d.put(gpa, i, {});
@@ -6436,7 +6718,7 @@ fn exportDxf(gpa: Allocator, io: Io, out: *Out, d: []const u8, outpath: []const 
     pw.plan_only = true;
     pw.cx = &cx;
     var mplan = tm.mark("plan", stream.len);
-    for (layers.items) |*L| if (topPlanLayer(L, !opts.keep_hidden)) try pw.discoverLayer(L);
+    for (layers.items) |*L| if (topPlanLayer(L, !opts.keep_hidden, cx.sheet_active)) try pw.discoverLayer(L);
     pw.paper = true;
     for (sheets.items) |*L| try pw.discoverLayer(L);
     pw.paper = false;
@@ -6456,7 +6738,7 @@ fn exportDxf(gpa: Allocator, io: Io, out: *Out, d: []const u8, outpath: []const 
         groupPlanName(&tree, b);
         if (!planBlockKeepsName(b, &def_offs, &tree, cx.has3d)) planBlockName(pw.blocks.items, b);
     }
-    for (layers.items) |*L| if (topPlanLayer(L, !opts.keep_hidden)) try pw.emitLayer(w, L);
+    for (layers.items) |*L| if (topPlanLayer(L, !opts.keep_hidden, cx.sheet_active)) try pw.emitLayer(w, L);
     const plan_bbox = pw.bbox;
     const plan_ins_bbox = pw.ins_bbox;
     const paper_from = pw.placements.items.len;
@@ -6476,6 +6758,7 @@ fn exportDxf(gpa: Allocator, io: Io, out: *Out, d: []const u8, outpath: []const 
     // its blocks.
     try pw.writeBlockBodies(&pblks.writer, &pext);
     cx.plan_blocks = pw.blocks.items;
+    cx.sheets = sheets.items;
     cx.plan_attrib_nodes = &pw.attrib_nodes;
     cx.plan_attrib_keys = &pw.attrib_keys;
     var mwalk = tm.mark("complete", stream.len);
@@ -6559,15 +6842,33 @@ fn exportDxf(gpa: Allocator, io: Io, out: *Out, d: []const u8, outpath: []const 
         if (threeDBlockName(b.name())) try drop_names.append(gpa, b.name());
     }
     var dropped_layers: ArrayList([]const u8) = .empty;
-    defer dropped_layers.deinit(gpa);
+    defer {
+        for (dropped_layers.items) |l| gpa.free(l);
+        dropped_layers.deinit(gpa);
+    }
     var dropped_sources: ArrayList([2]usize) = .empty;
     defer dropped_sources.deinit(gpa);
-    const ent_text = try dropBlocks(gpa, ent.written(), drop_names.items, &dropped_layers, &dropped_sources);
-    defer gpa.free(ent_text);
-    const blks_joined = try std.mem.concat(gpa, u8, &.{ blks.written(), pblks.written() });
-    defer gpa.free(blks_joined);
-    const all_blks = try dropBlocks(gpa, blks_joined, drop_names.items, &dropped_layers, &dropped_sources);
-    defer gpa.free(all_blks);
+    var ent_text: ?[]u8 = if (drop_names.items.len == 0) null else blk: {
+        const s = try dropBlocks(gpa, ent.written(), drop_names.items, &dropped_layers, &dropped_sources);
+        ent.deinit();
+        ent = .init(gpa);
+        break :blk s;
+    };
+    defer if (ent_text) |s| gpa.free(s);
+    var blks_text: ?[]u8 = if (drop_names.items.len == 0) null else blk: {
+        const s = try dropBlocks(gpa, blks.written(), drop_names.items, &dropped_layers, &dropped_sources);
+        blks.deinit();
+        blks = .init(gpa);
+        break :blk s;
+    };
+    defer if (blks_text) |s| gpa.free(s);
+    var pblks_text: ?[]u8 = if (drop_names.items.len == 0) null else blk: {
+        const s = try dropBlocks(gpa, pblks.written(), drop_names.items, &dropped_layers, &dropped_sources);
+        pblks.deinit();
+        pblks = .init(gpa);
+        break :blk s;
+    };
+    defer if (pblks_text) |s| gpa.free(s);
     for (dropped_layers.items) |l| for (lr.derived.items) |*D| {
         if (std.mem.eql(u8, D.name(), l) and D.written > 0) {
             D.written -= 1;
@@ -6633,26 +6934,57 @@ fn exportDxf(gpa: Allocator, io: Io, out: *Out, d: []const u8, outpath: []const 
     const images: ?*const Images = if (cx.images.uses.items.len > 0) &cx.images else null;
     try writeClasses(&head.writer, pw.masked > 0, images != null);
     try writeTables(&head.writer, out_layers.items, all_blocks, cx.ucs.items, pw.bbox, have, true, main.text_styles_used);
-    var names = try assignGroupNames(gpa, &tree, all_blocks);
+    var names = try assignGroupNames(gpa, &tree, stream, all_blocks);
     defer names.deinit();
+    const c_blks = recordCounts(ent_text orelse ent.written(), blks_text orelse blks.written());
+    const c_pblks = recordCounts("", pblks_text orelse pblks.written());
+    const counts = RecordCounts{
+        .entities = c_blks.entities,
+        .inserts = c_blks.inserts,
+        .blocks = c_blks.blocks + c_pblks.blocks,
+    };
     var o: DxfOut = undefined;
     try o.init(gpa, io, outpath);
     defer o.deinit(gpa);
     const f = o.writer();
     try writeGroupNames(f, head.written(), all_blocks, &names);
+    head.deinit();
+    head = .init(gpa);
     try writeBlocksStart(f, blk_model, eblk_model);
-    try writeGroupNames(f, all_blks, all_blocks, &names);
+    try writeGroupNames(f, blks_text orelse blks.written(), all_blocks, &names);
+    if (blks_text) |s| {
+        gpa.free(s);
+        blks_text = null;
+    } else {
+        blks.deinit();
+        blks = .init(gpa);
+    }
+    try writeGroupNames(f, pblks_text orelse pblks.written(), all_blocks, &names);
+    if (pblks_text) |s| {
+        gpa.free(s);
+        pblks_text = null;
+    } else {
+        pblks.deinit();
+        pblks = .init(gpa);
+    }
     try f.writeAll("0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
-    try writeGroupNames(f, ent_text, all_blocks, &names);
+    try writeGroupNames(f, ent_text orelse ent.written(), all_blocks, &names);
+    if (ent_text) |s| {
+        gpa.free(s);
+        ent_text = null;
+    } else {
+        ent.deinit();
+        ent = .init(gpa);
+    }
     try writePaperViewport(f);
     try f.writeAll("0\nENDSEC\n");
-    try writeObjects(f, pw.masked > 0, images, pw.bbox, have);
+    const paper_layout = if (sheets.items.len != 0 and !std.ascii.eqlIgnoreCase(sheets.items[0].name(), "Model")) sheets.items[0].name() else "Layout1";
+    try writeObjects(f, pw.masked > 0, images, pw.bbox, have, paper_layout);
     if (pw.solids.items.len > 0) try writeAcdsData(f, pw.solids.items, pw.sab.items);
     try f.writeAll("0\nEOF\n");
     const len = try o.finish(gpa);
     try cx.writeReport(&rep.writer, d);
     try writeReportOut(gpa, io, rep.written());
-    const counts = recordCounts(ent_text, all_blks);
     // A Vectorworks 2008 document with records that are not read is `partial`.
     try out.print("dxf      {s}  {d} bytes  AC1032  {s}  layers {d}  entities {d}  blocks {d}  inserts {d}  solids {d}\n", .{
         outpath, len, if (cx.c.vw2008_unread != 0) "partial" else "complete", out_layers.items.len, counts.entities, counts.blocks, counts.inserts, pw.solids.items.len,
@@ -6835,12 +7167,12 @@ pub fn emitDefinition(w: anytype, ctx: *const DefWalk, addr: u64, depth: u8, par
                 ctx.declined_zero.* += 1;
                 continue;
             }
-            if (try emitBlockCurve(w, ctx, ch, owner)) |c| {
+            if (try emitBlockCurve(w, ctx, ch, owner, true)) |c| {
                 n += c;
                 continue;
             }
-            if (try emitBlockRoundedRect(w, ctx, ch, owner)) {
-                n += 1;
+            if (try emitBlockRoundedRect(w, ctx, ch, owner)) |c| {
+                n += c;
                 continue;
             }
             const fills = try emitBlockMask(w, ctx, ch, owner, null) + try emitBlockHatch(w, ctx, ch, owner);
@@ -6862,6 +7194,7 @@ pub fn emitDefinition(w: anytype, ctx: *const DefWalk, addr: u64, depth: u8, par
                 _ = try blockMarkers(w, ctx, ch, owner);
                 ctx.written[ch.td] += 1;
                 n += 1;
+                if (ch.td == 21) n += try emitHoleOutlines(w, ctx, ch, owner);
                 continue;
             }
             if (addrOf(ctx.stream, ctx.ref_off, ctx.ref_entries, ch.off)) |a| {
@@ -6870,6 +7203,19 @@ pub fn emitDefinition(w: anytype, ctx: *const DefWalk, addr: u64, depth: u8, par
         }
     }
     return n;
+}
+
+/// The elevation, in drawing units, of the design layer that holds group `off` through groups
+/// only, or 0. Vectorworks writes the 2D of such a group's block at the layer elevation, as it
+/// writes the layer's own 2D; a group of a wall (td68) or a roof face (td71) keeps z 0.
+fn groupLayerZ(tree: *const Tree, layers: []const DxfLayer, off: usize, k: f64) f64 {
+    var i = tree.by_off.get(off) orelse return 0;
+    while (tree.td[i] == 11) {
+        i = tree.parent[i];
+        if (i == Tree.no_node) return 0;
+    }
+    for (layers) |L| if (L.node == tree.off[i]) return L.z * k;
+    return 0;
 }
 
 /// Emit an anonymous group (td11) block from the containment tree. Group nodes have no
@@ -6981,11 +7327,37 @@ pub fn emitContainerDefinition(w: anytype, ctx: *const DefWalk, root_off: usize,
                 ctx.declined_zero.* += 1;
                 continue;
             }
-            if (try emitBlockCurve(w, ctx, edge, owner)) |c| {
+            if (try emitBlockCurve(w, ctx, edge, owner, true)) |c| {
                 n += c;
                 continue;
             }
-            if (try emitBlockRoundedRect(w, ctx, edge, owner)) {
+            if (try emitBlockRoundedRect(w, ctx, edge, owner)) |c| {
+                n += c;
+                continue;
+            }
+            // A polygon in a group of a wall is a wall component, written as the wall's own are; a component
+            // with no fill keeps the block's polygon rules.
+            const piece: WallPiece = if (wallGroupPiece(ctx.tree, ci)) wallComponent(ctx.stream, edge, ctx.k, ctx.class_record, ctx.mask_points, ctx.fills) orelse .none else .none;
+            if (piece != .none) {
+                const lw = nodeLineweight(ctx.stream, edge, ctx.class_record);
+                switch (piece) {
+                    .mask => |q| {
+                        if (!try emitNodeWipeout(w, ctx.stream, edge, "0", lw, q, .{ .v = ctx.plan_z }, ctx.gen, owner)) continue;
+                        for (q) |p| try growRec(ctx.bbox, ctx.ext, p.x, p.y);
+                        ctx.masked.* += 1;
+                    },
+                    .solid => |q| {
+                        try emitSolid(w, "0", lw, 255, q, ctx.plan_z, ctx.gen, owner);
+                        for (q) |p| try growRec(ctx.bbox, ctx.ext, p.x, p.y);
+                    },
+                    .hatch => |q| {
+                        try emitHatch(w, "0", q, ctx.plan_z, white_pattern_fill, ctx.gen, owner);
+                        for (q[0 .. q.len - 1]) |p| try growRec(ctx.bbox, ctx.ext, p.x, p.y);
+                        ctx.hatched.* += 1;
+                    },
+                    .none => unreachable,
+                }
+                ctx.written[td] += 1;
                 n += 1;
                 continue;
             }
@@ -7014,6 +7386,15 @@ pub fn emitContainerDefinition(w: anytype, ctx: *const DefWalk, root_off: usize,
         }
     }
     return n;
+}
+
+/// Whether node `i` is a polygon (td5) in a group that sits directly in a wall (td68).
+fn wallGroupPiece(tree: *const Tree, i: u32) bool {
+    if (tree.td[i] != 5) return false;
+    const g = tree.parent[i];
+    if (g == Tree.no_node or tree.td[g] != 11) return false;
+    const wi = tree.parent[g];
+    return wi != Tree.no_node and tree.td[wi] == 68;
 }
 
 /// Whether every ancestor of a node up to its layer is a group (td11).
@@ -7676,6 +8057,68 @@ pub fn hasHoles(stream: []const u8, e: Edge) bool {
     return false;
 }
 
+/// The td 21 nodes that the td 21 at `e` owns: its holes. A node's owner address is the `u64`
+/// at `+0x26`. A td 21 stores no address of its own, but the td 76 records that follow it carry
+/// it as their owner. The owned td 21 nodes follow those records, each with records of its own,
+/// up to the next node of `e`'s own owner. A chair symbol measured holds a white-filled td 21
+/// that owns an 11-vertex td 21: the reference writes that hole as an outline of its own and
+/// leaves it open in the mask.
+pub const OwnedPolygons = struct {
+    stream: []const u8,
+    off: usize,
+    addr: u64 = 0,
+    up: u64 = 0,
+    steps: usize = 0,
+
+    /// The scan reads at most this many nodes after `e`.
+    const max_steps = 256;
+
+    pub fn init(stream: []const u8, e: Edge) OwnedPolygons {
+        const first = e.off + e.size;
+        var it = OwnedPolygons{ .stream = stream, .off = stream.len };
+        if (e.td != 21 or first + 0x2e > stream.len or stream[first + 25] != 76) return it;
+        it.addr = std.mem.readInt(u64, stream[first + 0x26 ..][0..8], .little);
+        it.up = std.mem.readInt(u64, stream[e.off + 0x26 ..][0..8], .little);
+        if (it.addr != 0) it.off = first;
+        return it;
+    }
+
+    pub fn next(self: *OwnedPolygons) ?Edge {
+        const s = self.stream;
+        while (self.off + min_node_size <= s.len and self.off + 0x2e <= s.len and self.steps < max_steps) : (self.steps += 1) {
+            const off = self.off;
+            const size: usize = std.mem.readInt(u32, s[off..][0..4], .little);
+            if (size < min_node_size or off + size > s.len) break;
+            const td = s[off + 25];
+            const o = std.mem.readInt(u64, s[off + 0x26 ..][0..8], .little);
+            if (td == 0 or o == self.up) break;
+            self.off += size;
+            if (td == 21 and o == self.addr) {
+                self.steps += 1;
+                return .{ .owner = 0, .off = off, .td = 21, .size = size };
+            }
+        }
+        self.off = s.len;
+        return null;
+    }
+};
+
+/// Write the outline of each hole (`OwnedPolygons`) of the td 21 `e` that a symbol definition
+/// holds, after `e`'s own, and return the count. The symbol walk reaches a node through its owner
+/// address, and a hole's owner is its td 21, so the walk alone leaves the hole out. A group
+/// block walks the stream, where each hole follows its td 21, and writes it already.
+fn emitHoleOutlines(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32) !usize {
+    var n: usize = 0;
+    var it = OwnedPolygons.init(ctx.stream, e);
+    while (it.next()) |h| {
+        if (try emitNode(w, ctx.stream, h, null, "0", nodeLineweight(ctx.stream, h, ctx.class_record), nodePen(ctx.stream, h, ctx.class_record), ctx.match, ctx.points, ctx.nn, ctx.bbox, ctx.ext, ctx.size_bad, ctx.curve_bad, ctx.gen, ctx.k, ctx.ascent, 0, owner, false)) {
+            ctx.written[21] += 1;
+            n += 1;
+        }
+    }
+    return n;
+}
+
 pub fn freeHoles(gpa: Allocator, holes: *std.ArrayList([]Pt)) void {
     for (holes.items) |q| gpa.free(q);
     holes.deinit(gpa);
@@ -8208,11 +8651,14 @@ fn pluginOmitsData(tree: *const Tree, stream: []const u8, root: u32) bool {
     return false;
 }
 
-/// Whether plug-in `i` holds a td86 as a direct child. The match export writes no group (td11)
-/// of such a plug-in. In rosetta building.site_model.points, Site Model td86 197842 draws its
-/// boundary td5 212368 in group 211491 (`+0x2f` 0x22) and the same boundary as td21 225073 in
-/// group 224785 (`+0x2f` 0x21). Its inner td86 225601 draws the boundary as td5 228013. The
-/// reference block 'Site Model (2D)' holds only the ATTDEFs and the INSERT of the inner plug-in.
+/// Whether plug-in `i` holds a td86 as a direct child. No mode writes a group (td11) of such a
+/// plug-in: Vectorworks writes the inner plug-in and none of the groups. In rosetta
+/// building.site_model.points, Site Model td86 197842 draws its boundary td5 212368 in group
+/// 211491 (`+0x2f` 0x22) and the same boundary as td21 225073 in group 224785 (`+0x2f` 0x21).
+/// Its inner td86 225601 draws the boundary as td5 228013. The reference block 'Site Model
+/// (2D)' holds only the ATTDEFs and the INSERT of the inner plug-in. A plant plug-in holds an
+/// Image Prop plug-in and, in a group, a second Image Prop, mostly with another box and faces;
+/// the reference (3D) block inserts one Image Prop, whose block holds the inner plug-in's faces.
 fn holdsPlugin(tree: *const Tree, i: u32) bool {
     var it = tree.children(i);
     while (it.next_()) |ci| if (tree.td[ci] == parametric_node) return true;
@@ -9228,6 +9674,13 @@ fn emitPlanSolid(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32, cover: *P
 /// closes as in `projectQPoly`. `definitionPlanMode` has already checked the node's size and
 /// points. With `face`, four kept points are one 3DFACE, its fourth edge hidden when the polygon
 /// is open, as Vectorworks writes the open 3D polygon of spatial.poly3d.asym on a design layer.
+/// A closed polygon of four kept points is one 3DFACE without `face` too, as Vectorworks writes
+/// closed 4-point polygons in symbol definitions; the open path of plugin.combined.13's Piping
+/// Run stays a 3D POLYLINE there. Without `face`, a closed polygon of more points within
+/// `mesh_polyface_tol` of its plane is ear clipped into triangle 3DFACEs, each with its fourth
+/// point on its first and its edges inside the polygon hidden, as Vectorworks writes the crossed
+/// 5-point planes of an image prop as 6 such triangles. Its diagonals can differ from
+/// Vectorworks': both cover the polygon and draw its outline. Returns the count of entities.
 fn emitFullQPoly(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32, face: bool) !usize {
     const n: usize = std.mem.readInt(u16, ctx.stream[e.off + 208 ..][0..2], .little);
     const p = try ctx.gpa.alloc([3]f64, n);
@@ -9245,16 +9698,43 @@ fn emitFullQPoly(w: anytype, ctx: *const DefWalk, e: Edge, owner: u32, face: boo
     if (kept < 2) return 0;
     const lw = nodeLineweight(ctx.stream, e, ctx.class_record);
     const pen = nodePen(ctx.stream, e, ctx.class_record);
-    if (face and kept == 4) {
+    var count: usize = 1;
+    if ((face or closed) and kept == 4) {
         try write3dFace(w, ctx, p[0..4].*, if (closed) 0 else 8, lw, pen, owner);
-        for (p[0..4]) |q| {
-            grow3(ctx, q);
-            try extAdd(ctx.ext, .{ .pt = q });
+    } else if (!face and closed and kept > 4) {
+        const ring = try ctx.gpa.alloc(u32, kept);
+        defer ctx.gpa.free(ring);
+        for (ring, 0..) |*r, i| r.* = @intCast(i);
+        var tris: std.ArrayList([3]u32) = .empty;
+        defer tris.deinit(ctx.gpa);
+        if (!try mesh.earClip(ctx.gpa, p[0..kept], ring, mesh_polyface_tol * ctx.k, &tris)) {
+            try write3dPolyline(w, ctx, p[0..kept], true, lw, pen, owner);
+            ctx.written[25] += 1;
+            return 1;
         }
-    } else try write3dPolyline(w, ctx, p[0..kept], closed and kept > 2, lw, pen, owner);
+        for (tris.items) |t| {
+            // Bit j hides edge j, from point j to the next; edge 3 runs from the repeated point.
+            var hidden: u8 = 8;
+            for (0..3) |j| {
+                const x = t[j];
+                const y = t[(j + 1) % 3];
+                if ((x + 1) % kept != y and (y + 1) % kept != x) hidden |= @as(u8, 1) << @intCast(j);
+            }
+            try write3dFace(w, ctx, .{ p[t[0]], p[t[1]], p[t[2]], p[t[0]] }, hidden, lw, pen, owner);
+        }
+        count = tris.items.len;
+    } else {
+        try write3dPolyline(w, ctx, p[0..kept], closed and kept > 2, lw, pen, owner);
+        ctx.written[25] += 1;
+        return 1;
+    }
+    for (p[0..kept]) |q| {
+        grow3(ctx, q);
+        try extAdd(ctx.ext, .{ .pt = q });
+    }
     // Literal index, so a search for the node type finds this writer.
     ctx.written[25] += 1;
-    return 1;
+    return count;
 }
 
 /// A 3D POLYLINE on `ctx.layer` whose vertices are points of the block.
@@ -9694,7 +10174,7 @@ pub fn emitPluginDefinition(w: anytype, ctx: *const DefWalk, root_off: usize, de
     // Data Tag drops its `gorp` group, and building.door.free's door drops its component group.
     const skips_components = pluginDraws2d(ctx.tree, ctx.stream, root);
     const projects = pluginProjects(ctx.tree, ctx.stream, root);
-    const skips_groups = ctx.match and holdsPlugin(ctx.tree, root);
+    const skips_groups = holdsPlugin(ctx.tree, root);
     var cover = PlanCover{};
     defer cover.deinit(ctx.gpa);
     if (projects) try pluginPlanCover(ctx, root, &cover);
@@ -9873,6 +10353,13 @@ pub fn emitPluginDefinition(w: anytype, ctx: *const DefWalk, root_off: usize, de
                 ctx.plugin_same_text.* += 1;
                 continue;
             };
+            // A curve takes the SPLINE forms of a curve in the other block writers. Its WIPEOUT,
+            // if any, comes from `pluginMasks` with the other fills of the plug-in.
+            if (try emitBlockCurve(&body.writer, ctx, edge, owner, false)) |c| {
+                if (solidFill(ctx.stream, off, ctx.class_record)) pieces.items[pieces.items.len - 1].fill = edge;
+                n += c;
+                continue;
+            }
             // A box filled black in its foreground colour is a SOLID alone (`foregroundBox`).
             var corners: [4]Pt = undefined;
             if (foregroundBox(ctx.stream, edge, ctx.k, &corners)) {
@@ -9882,6 +10369,20 @@ pub fn emitPluginDefinition(w: anytype, ctx: *const DefWalk, root_off: usize, de
                 n += 1;
                 continue;
             }
+            // An image the walk reaches is an IMAGE of the block, as Vectorworks writes the 2
+            // images of a sheet's title block. The plug-in's other images sit in groups the
+            // walk leaves out.
+            if (td == unsup_nodes.paint_type) if (ctx.cx) |cx| switch (unsup_nodes.decodeAt(ctx.stream, off, .{})) {
+                .image => |m| {
+                    const sc = CompleteScope{ .layer = null, .root = 0, .owner = owner };
+                    if (try cx.imageWith(&body.writer, ctx, &sc, edge, m, "0", owner, false)) {
+                        ctx.written[td] += 1;
+                        n += 1;
+                        continue;
+                    }
+                },
+                else => {},
+            };
             ent.clearRetainingCapacity();
             const nn_before = ctx.nn.*;
             const ext_before = if (ctx.ext) |e| e.prims.items.len else 0;
@@ -9905,7 +10406,7 @@ pub fn emitPluginDefinition(w: anytype, ctx: *const DefWalk, root_off: usize, de
                     continue;
                 }
                 const piece = &pieces.items[pieces.items.len - 1];
-                if (solidFill(ctx.stream, off, ctx.class_record) or blackForeground(ctx.stream, edge)) piece.fill = edge;
+                if (solidFill(ctx.stream, off, ctx.class_record) or blackForeground(ctx.stream, edge) or blockGradient(ctx, edge) != null) piece.fill = edge;
                 try body.writer.writeAll(ent.written());
                 if (key == null or try newPattern(&seen, ctx.stream, ctx.tree, off, key.?))
                     try patternFill(&body.writer, ctx, edge, owner);
@@ -9933,7 +10434,7 @@ pub fn emitPluginDefinition(w: anytype, ctx: *const DefWalk, root_off: usize, de
     const coloured = blk: {
         for (pieces.items) |p| {
             if (p.fill) |e| {
-                if (foregroundArc(ctx.stream, e, ctx.k) != null) break :blk true;
+                if (foregroundArc(ctx.stream, e, ctx.k) != null or blockGradient(ctx, e) != null) break :blk true;
                 const h = hatchOutline(ctx.stream, e, ctx.k, ctx.class_record, ctx.mask_points) orelse continue;
                 if (h.colour != null) break :blk true;
             }
@@ -10036,7 +10537,7 @@ fn writePieces(
         try w.writeAll(text[p.start..p.mark_end]);
         if (p.masked or p.white) {
             const e = p.fill.?;
-            n.* += if (p.white) try emitWhiteHoles(w, ctx, e, p.owner) else try emitMask(w, ctx, e, .block, p.owner, null);
+            n.* += if (p.white) try emitWhiteHoles(w, ctx, e, p.owner) else try emitMask(w, ctx, e, p.owner, null);
             if (unstroked(ctx.stream, e, ctx.class_record)) {
                 ctx.unstroked.* += 1;
                 ctx.written[e.td] -= 1;
@@ -10099,15 +10600,57 @@ fn subtreeLast(tree: *const Tree, i: u32) u32 {
     }
 }
 
+/// The nearest symbol definition (td16) that holds node `i`, or null.
+fn symbolDefinitionOf(tree: *const Tree, i: u32) ?u32 {
+    var p = tree.parent[i];
+    while (p != Tree.no_node) : (p = tree.parent[p]) {
+        if (tree.td[p] == 16) return p;
+    }
+    return null;
+}
+
+/// Where symbol definition `d` is first used: the lowest node of a td15 instance of `d` outside
+/// definitions. An instance inside another definition counts at that definition's first use.
+/// Null when no instance reaches a layer. `uses` maps each definition to its instances, `memo`
+/// holds the answers so far, and a definition under evaluation reads as unused.
+fn firstUse(tree: *const Tree, uses: *const std.AutoHashMap(u32, std.ArrayList(u32)), memo: *std.AutoHashMap(u32, ?u32), d: u32) !?u32 {
+    if (memo.get(d)) |m| return m;
+    try memo.put(d, null);
+    var best: ?u32 = null;
+    if (uses.get(d)) |list| for (list.items) |j| {
+        const at = if (symbolDefinitionOf(tree, j)) |outer| try firstUse(tree, uses, memo, outer) else j;
+        if (at) |a| best = if (best) |b| @min(a, b) else a;
+    };
+    try memo.put(d, best);
+    return best;
+}
+
 /// Number the group blocks of `blocks` across the document: 'Group', then 'Group-1' and on, in
-/// the order each group's content ends in the stream. An inner group that ends with its outer
-/// group takes the lower number, as the door-a groups of building.door.free do. A number whose
-/// name another block already holds is skipped. Returns the block index of each group node, for
-/// `writeGroupNames`.
-fn assignGroupNames(gpa: Allocator, tree: *const Tree, blocks: []BlockDef) !std.AutoHashMap(u32, usize) {
-    const G = struct { node: u32, last: u32, depth: u32, bi: usize };
+/// the order each group ends in the stream. A group on a layer ends with its content. A group in
+/// a symbol definition ends where the symbol is first used (`firstUse`), and groups of one
+/// definition follow the order their content ends. An inner group that ends with its
+/// outer group takes the lower number, as the door-a groups of building.door.free do. A number
+/// whose name another block already holds is skipped. Returns the block index of each group node,
+/// for `writeGroupNames`.
+fn assignGroupNames(gpa: Allocator, tree: *const Tree, stream: []const u8, blocks: []BlockDef) !std.AutoHashMap(u32, usize) {
+    const G = struct { node: u32, at: u32, last: u32, depth: u32, bi: usize };
     var gs = std.ArrayList(G).empty;
     defer gs.deinit(gpa);
+    var uses = std.AutoHashMap(u32, std.ArrayList(u32)).init(gpa);
+    defer {
+        var it = uses.valueIterator();
+        while (it.next()) |l| l.deinit(gpa);
+        uses.deinit();
+    }
+    var memo = std.AutoHashMap(u32, ?u32).init(gpa);
+    defer memo.deinit();
+    for (tree.td, 0..) |t, j| {
+        if (t != 15) continue;
+        const d = instanceTarget(tree, stream, @intCast(j)) orelse continue;
+        const e = try uses.getOrPut(d);
+        if (!e.found_existing) e.value_ptr.* = .empty;
+        try e.value_ptr.append(gpa, @intCast(j));
+    }
     for (blocks, 0..) |*b, bi| {
         const nm = b.name();
         if (!std.mem.startsWith(u8, nm, group_mark)) continue;
@@ -10115,10 +10658,13 @@ fn assignGroupNames(gpa: Allocator, tree: *const Tree, blocks: []BlockDef) !std.
         var depth: u32 = 0;
         var p = tree.parent[node];
         while (p != Tree.no_node) : (p = tree.parent[p]) depth += 1;
-        try gs.append(gpa, .{ .node = node, .last = subtreeLast(tree, node), .depth = depth, .bi = bi });
+        const last = subtreeLast(tree, node);
+        const def_use = if (symbolDefinitionOf(tree, node)) |d| try firstUse(tree, &uses, &memo, d) else null;
+        try gs.append(gpa, .{ .node = node, .at = def_use orelse last, .last = last, .depth = depth, .bi = bi });
     }
     std.mem.sort(G, gs.items, {}, struct {
         pub fn lt(_: void, a: G, b: G) bool {
+            if (a.at != b.at) return a.at < b.at;
             return a.last < b.last or (a.last == b.last and a.depth > b.depth);
         }
     }.lt);
@@ -10156,8 +10702,8 @@ fn writeGroupNames(w: *Io.Writer, text: []const u8, blocks: []const BlockDef, na
 }
 
 /// `text` with each `groupPlaceholder` name replaced, owned by the caller.
-pub fn nameGroups(gpa: Allocator, tree: *const Tree, blocks: []BlockDef, text: []const u8) ![]u8 {
-    var names = try assignGroupNames(gpa, tree, blocks);
+pub fn nameGroups(gpa: Allocator, tree: *const Tree, stream: []const u8, blocks: []BlockDef, text: []const u8) ![]u8 {
+    var names = try assignGroupNames(gpa, tree, stream, blocks);
     defer names.deinit();
     var aw = try std.Io.Writer.Allocating.initCapacity(gpa, text.len);
     errdefer aw.deinit();
@@ -10205,12 +10751,14 @@ fn pluginMasks(ctx: *const DefWalk, pieces: []Piece) !usize {
     for (pieces) |*p| {
         if (p.dropped != null) continue;
         const e = p.fill orelse continue;
+        // A gradient that reads is its `HATCH` (`emitBlockHatch`), never a white mask.
+        if (blockGradient(ctx, e) != null) continue;
         if (whiteHoleOwner(ctx.stream, e, ctx.class_record)) {
             p.white = true;
             masks += 1;
             continue;
         }
-        if (maskOutline(ctx.stream, e, ctx.k, ctx.class_record, .block, null, ctx.mask_points) == null) continue;
+        if (maskOutline(ctx.stream, e, ctx.k, ctx.class_record, null, ctx.mask_points) == null) continue;
         p.masked = true;
         masks += 1;
     }
@@ -10817,6 +11365,106 @@ test "emitDefinition: a cycle behind 1030 definitions drops its INSERTs, and a c
     }
 }
 
+test "emitPluginDefinition: an image in a group of a plug-in is an IMAGE of the block, and a test walk with no Complete writes none" {
+    var c = TestCensus.init();
+    defer c.deinit();
+    _ = try c.layer(1, 1);
+    const plug = c.ref(try c.s.node(336, parametric_node), 2);
+    for (main.test_identity, 0..) |x, i| c.s.put(plug + 240 + 8 * i, x);
+    _ = try c.container(11, 3);
+    const img = try c.s.node(unsup_nodes.paint_test_size, unsup_nodes.paint_type);
+    unsup_nodes.paintTestNode(c.s.buf.items[img..][0..unsup_nodes.paint_test_size], 23, 17);
+    try c.s.end();
+    try c.s.end();
+    try c.finish(16, &.{});
+    const t = try main.TestComplete.run(&c);
+    defer t.deinit();
+    const a = std.testing.allocator;
+    t.cx.images.on = true;
+    for ([_]bool{ true, false }) |with_cx| {
+        t.dctx.cx = if (with_cx) &t.cx else null;
+        const uses = t.cx.images.uses.items.len;
+        var out: std.Io.Writer.Allocating = .init(a);
+        defer out.deinit();
+        _ = try emitDefinition(&out.writer, &t.dctx, plug, 0, true, true, 0x77);
+        const n: usize = if (with_cx) 1 else 0;
+        try std.testing.expectEqual(n, main.TestComplete.count(out.written(), "0\nIMAGE\n"));
+        try std.testing.expectEqual(uses + n, t.cx.images.uses.items.len);
+        if (with_cx) try std.testing.expect(std.mem.indexOf(u8, out.written(), "0\nIMAGE\n5\n") != null and std.mem.indexOf(u8, out.written(), "\n330\n77\n") != null);
+    }
+}
+
+test "emitPluginDefinition: a closed polyline of corners and a bezier vertex in a plug-in is a SPLINE" {
+    const a = std.testing.allocator;
+    var s = TestStream{};
+    defer s.deinit();
+    _ = try s.node(min_node_size, 31);
+    const plug = try s.node(min_node_size, parametric_node);
+    const curve = try s.profile(&.{ .{ 20, 0, vt_bezier }, .{ 40, 0, vt_corner }, .{ 40, 20, vt_corner }, .{ 20, 20, vt_corner } });
+    std.mem.writeInt(i32, s.buf.items[curve + 0x50 ..][0..4], 2, .little);
+    for ([4]f64{ 20, 20, 0, 40 }, 0..) |v, i| s.put(curve + 104 + 8 * i, v);
+    try s.end();
+    try s.end();
+    var tree = try parseTree(a, s.buf.items);
+    defer testFreeTree(&tree);
+    var tw = TestWalk.init();
+    defer tw.deinit();
+    var blocks = [_]BlockDef{.{ .addr = plug, .container = true, .parametric = true }};
+    var ctx = tw.walk(s.buf.items, &tree, &.{}, &blocks);
+    ctx.cur_block = 0;
+    var out: std.Io.Writer.Allocating = .init(a);
+    defer out.deinit();
+    _ = try emitDefinition(&out.writer, &ctx, plug, 0, true, true, 0);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), "0\nSPLINE\n"));
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, out.written(), "0\nLWPOLYLINE\n") + std.mem.count(u8, out.written(), "0\nPOLYLINE\n"));
+}
+
+test "emitPluginDefinition: a white box whose fill names a td 120 gradient is a gradient HATCH of the block, with no WIPEOUT" {
+    const a = std.testing.allocator;
+    var s = TestStream{};
+    defer s.deinit();
+    _ = try s.node(min_node_size, 31);
+    const plug = try s.node(min_node_size, parametric_node);
+    const box = try testFilledPolygon(&s, 5, .{ 2.5, 4.5, 33.75, 21.25 }, mask_fill, 0, 0);
+    std.mem.writeInt(i32, s.buf.items[box + 0x64 ..][0..4], -9, .little);
+    const ft = try s.node(136, main.fill_transform_node);
+    @memcpy(s.buf.items[ft + 8 .. ft + 12], &main.NODE_MAGIC);
+    for ([_]f64{ 12.875, 2.5, 12.875, 33.75 }, 0..) |v, i| s.put(ft + 0x50 + 8 * i, v);
+    try s.end();
+    const g = try s.node(156, main.gradient_node);
+    std.mem.writeInt(u16, s.buf.items[g + 0x52 ..][0..2], 2, .little);
+    for ([_][3]u16{ .{ 0x43, 0xce, 0xd6 }, .{ 0x32, 0x96, 0x9a } }, 0..) |rgb, i| {
+        for (rgb, 0..) |v, j| std.mem.writeInt(u16, s.buf.items[g + 0x54 + 24 * i + 16 + 2 * j ..][0..2], v, .little);
+    }
+    try s.end();
+    var tree = try parseTree(a, s.buf.items);
+    defer testFreeTree(&tree);
+    try tree.by_ref.put(a, 9, tree.by_off.get(@intCast(g)).?);
+    var tw = TestWalk.init();
+    defer tw.deinit();
+    try tw.classes.put(0, 0);
+    var blocks = [_]BlockDef{.{ .addr = plug, .container = true, .parametric = true }};
+    var ctx = tw.walk(s.buf.items, &tree, &.{}, &blocks);
+    var out: std.Io.Writer.Allocating = .init(a);
+    defer out.deinit();
+    _ = try emitDefinition(&out.writer, &ctx, plug, 0, true, true, 0);
+    const o = out.written();
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, o, "0\nHATCH\n"));
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, o, "0\nWIPEOUT\n"));
+    for ([_][]const u8{ "\n450\n1\n", "\n470\nCYLINDER\n", "\n421\n4443862\n", "\n421\n3315354\n" }) |want|
+        try std.testing.expect(std.mem.indexOf(u8, o, want) != null);
+    // A gradient of one stop does not read: the box writes its outline alone, with no HATCH and
+    // no WIPEOUT, as a plug-in box whose fill pattern is a resource writes without a gradient.
+    std.mem.writeInt(u16, s.buf.items[g + 0x52 ..][0..2], 1, .little);
+    var out1: std.Io.Writer.Allocating = .init(a);
+    defer out1.deinit();
+    _ = try emitDefinition(&out1.writer, &ctx, plug, 0, true, true, 0);
+    const o1 = out1.written();
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, o1, "0\nHATCH\n"));
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, o1, "0\nWIPEOUT\n"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, o1, "0\nLWPOLYLINE\n") + std.mem.count(u8, o1, "0\nPOLYLINE\n"));
+}
+
 test "emitPluginDefinition: a plug-in that holds a solid alone projects it in a 3D-only definition" {
     const a = std.testing.allocator;
     const sq = [_][3]f64{ .{ 0, 0, 0 }, .{ 40, 0, 0 }, .{ 40, 30, 0 } };
@@ -11296,7 +11944,7 @@ test "definitionPlanMode: plan for kept instances, full for tilted qPolys, and a
     }
 }
 
-test "emitDefinition: a qPoly inside groups of a 3D-only definition writes the plan or 3D polyline of a direct one" {
+test "emitDefinition: a qPoly inside groups of a 3D-only definition writes the plan polyline or 3D face of a direct one" {
     const a = std.testing.allocator;
     const flat = testRot(2, 0.5);
     const tilt = testRot(0, 0.5);
@@ -11329,8 +11977,9 @@ test "emitDefinition: a qPoly inside groups of a 3D-only definition writes the p
             var out: std.Io.Writer.Allocating = .init(a);
             defer out.deinit();
             _ = try emitDefinition(&out.writer, &ctx, 0x100, 0, false, false, 0);
-            polylines[vi] = std.mem.count(u8, out.written(), "0\nPOLYLINE\n");
-            try std.testing.expectEqual(c.three_d, std.mem.indexOf(u8, out.written(), "AcDb3dPolyline") != null);
+            polylines[vi] = std.mem.count(u8, out.written(), "0\nPOLYLINE\n") + std.mem.count(u8, out.written(), "0\n3DFACE\n");
+            // The closed square is one 3DFACE in 3D, and a polyline in plan.
+            try std.testing.expectEqual(c.three_d, std.mem.indexOf(u8, out.written(), "AcDbFace") != null);
             try testCoords(out.written(), &coords[vi]);
         }
         try std.testing.expectEqual(@as(usize, 1), polylines[0]);
@@ -11339,7 +11988,7 @@ test "emitDefinition: a qPoly inside groups of a 3D-only definition writes the p
     };
 }
 
-test "emitDefinition: a tilted instance empties an extrusion's block and writes a qPoly's native points in 3D" {
+test "emitDefinition: a tilted instance empties an extrusion's block and writes a closed qPoly's native points as a 3DFACE" {
     const a = std.testing.allocator;
     const tilt = testRot(0, 0.5);
     const flat = testRot(2, 0.5);
@@ -11376,10 +12025,10 @@ test "emitDefinition: a tilted instance empties an extrusion's block and writes 
             },
             .poly3d => {
                 try std.testing.expectEqual(@as(usize, 1), n);
-                try std.testing.expect(std.mem.indexOf(u8, text, "100\nAcDb3dPolyline\n") != null);
-                try std.testing.expect(std.mem.indexOf(u8, text, "70\n9\n") != null);
-                // The third point keeps its native z of 20.
-                try std.testing.expect(std.mem.indexOf(u8, text, "10\n85.000000\n20\n85.000000\n30\n20.000000\n70\n32\n") != null);
+                try std.testing.expect(std.mem.indexOf(u8, text, "100\nAcDbFace\n") != null);
+                // The third corner keeps its native z of 20, and every edge is drawn.
+                try std.testing.expect(std.mem.indexOf(u8, text, "12\n85.000000\n22\n85.000000\n32\n20.000000\n") != null);
+                try std.testing.expect(std.mem.indexOf(u8, text, "\n70\n0\n") != null);
                 // Its instance is written with the leaf's normal: row 2 of the tilt.
                 var ins: std.Io.Writer.Allocating = .init(a);
                 defer ins.deinit();
@@ -11724,7 +12373,7 @@ test "hiddenAtMedium: bit 0x02 of +0x63 on a td2 or td3, never on another type o
     try std.testing.expect(!hiddenAtMedium(&buf, 0, 2));
 }
 
-test "emitPluginDefinition: in match mode a group of a plug-in that holds a plug-in writes nothing" {
+test "emitPluginDefinition: a group of a plug-in that holds a plug-in writes nothing, with or without --match-vectorworks" {
     const a = std.testing.allocator;
     for ([_]bool{ false, true }) |nested| for ([_]bool{ false, true }) |match| {
         var s = TestStream{};
@@ -11758,10 +12407,98 @@ test "emitPluginDefinition: in match mode a group of a plug-in that holds a plug
         var out: std.Io.Writer.Allocating = .init(a);
         defer out.deinit();
         _ = try emitDefinition(&out.writer, &ctx, plug, 0, true, true, 0);
-        const skipped = nested and match;
+        const skipped = nested;
         try std.testing.expectEqual(@as(usize, if (skipped) 0 else 1), std.mem.count(u8, out.written(), "\nPOLYLINE\n"));
         try std.testing.expectEqual(@as(usize, @intFromBool(skipped)), tw.plan.component_groups);
     };
+}
+
+test "assignGroupNames: a group in a symbol definition takes its number where its symbol is first used, not where the definition ends" {
+    var c = TestCensus.init();
+    defer c.deinit();
+    _ = try c.layer(1, 1);
+    _ = try main.testCompleteInst(&c, 12, main.test_identity, .{ 0, 0, 0 });
+    _ = try main.testCompleteInst(&c, 11, main.test_identity, .{ 100, 0, 0 });
+    try c.s.end();
+    _ = try c.container(16, 11);
+    const ga = try c.container(11, 13);
+    _ = try testCompleteLine(&c, 0, 0, 10, 0);
+    try c.s.end();
+    try c.s.end();
+    _ = try c.container(16, 12);
+    const gb = try c.container(11, 14);
+    _ = try testCompleteLine(&c, 0, 10, 10, 10);
+    try c.s.end();
+    try c.s.end();
+    try c.finish(16, &.{});
+    const t = try main.TestComplete.runWith(&c, &.{}, mesh_document_entries, .match, false);
+    defer t.deinit();
+    var names = try assignGroupNames(std.testing.allocator, &c.tree, t.cx.stream, t.cx.blocks.items);
+    defer names.deinit();
+    const blocks = t.cx.blocks.items;
+    // The definition of ref 11 comes first in the stream, but the layer places ref 12 first.
+    try std.testing.expectEqualStrings("Group", blocks[names.get(c.tree.by_off.get(gb).?).?].name());
+    try std.testing.expectEqualStrings("Group-1", blocks[names.get(c.tree.by_off.get(ga).?).?].name());
+}
+
+test "assignGroupNames: a symbol placed twice is first used at its earlier instance" {
+    var c = TestCensus.init();
+    defer c.deinit();
+    _ = try c.layer(1, 1);
+    _ = try main.testCompleteInst(&c, 12, main.test_identity, .{ 0, 0, 0 });
+    _ = try main.testCompleteInst(&c, 11, main.test_identity, .{ 100, 0, 0 });
+    _ = try main.testCompleteInst(&c, 12, main.test_identity, .{ 200, 0, 0 });
+    try c.s.end();
+    _ = try c.container(16, 11);
+    const ga = try c.container(11, 13);
+    _ = try testCompleteLine(&c, 0, 0, 10, 0);
+    try c.s.end();
+    try c.s.end();
+    _ = try c.container(16, 12);
+    const gb = try c.container(11, 14);
+    _ = try testCompleteLine(&c, 0, 10, 10, 10);
+    try c.s.end();
+    try c.s.end();
+    try c.finish(16, &.{});
+    const t = try main.TestComplete.runWith(&c, &.{}, mesh_document_entries, .match, false);
+    defer t.deinit();
+    var names = try assignGroupNames(std.testing.allocator, &c.tree, t.cx.stream, t.cx.blocks.items);
+    defer names.deinit();
+    const blocks = t.cx.blocks.items;
+    // Ref 12 is placed before and after ref 11; its first instance decides.
+    try std.testing.expectEqualStrings("Group", blocks[names.get(c.tree.by_off.get(gb).?).?].name());
+    try std.testing.expectEqualStrings("Group-1", blocks[names.get(c.tree.by_off.get(ga).?).?].name());
+}
+
+test "assignGroupNames: a symbol placed only inside another symbol is first used where that symbol is" {
+    var c = TestCensus.init();
+    defer c.deinit();
+    _ = try c.layer(1, 1);
+    _ = try main.testCompleteInst(&c, 13, main.test_identity, .{ 0, 0, 0 });
+    _ = try main.testCompleteInst(&c, 12, main.test_identity, .{ 100, 0, 0 });
+    try c.s.end();
+    _ = try c.container(16, 11);
+    const ga = try c.container(11, 14);
+    _ = try testCompleteLine(&c, 0, 0, 10, 0);
+    try c.s.end();
+    try c.s.end();
+    _ = try c.container(16, 12);
+    const gb = try c.container(11, 15);
+    _ = try testCompleteLine(&c, 0, 10, 10, 10);
+    try c.s.end();
+    try c.s.end();
+    _ = try c.container(16, 13);
+    _ = try main.testCompleteInst(&c, 11, main.test_identity, .{ 0, 0, 0 });
+    try c.s.end();
+    try c.finish(16, &.{});
+    const t = try main.TestComplete.runWith(&c, &.{}, mesh_document_entries, .match, false);
+    defer t.deinit();
+    var names = try assignGroupNames(std.testing.allocator, &c.tree, t.cx.stream, t.cx.blocks.items);
+    defer names.deinit();
+    const blocks = t.cx.blocks.items;
+    // Ref 11 is placed only in the definition of ref 13, which the layer places before ref 12.
+    try std.testing.expectEqualStrings("Group", blocks[names.get(c.tree.by_off.get(ga).?).?].name());
+    try std.testing.expectEqualStrings("Group-1", blocks[names.get(c.tree.by_off.get(gb).?).?].name());
 }
 
 test "emitPluginDefinition: with groups set, a drawn td11 is a block placed by an identity INSERT, an empty one is none, and nameGroups numbers the inner group first" {
@@ -11817,7 +12554,7 @@ test "emitPluginDefinition: with groups set, a drawn td11 is a block placed by a
         try all.writer.print("0\nBLOCK\n2\n{s}\n", .{g.def.name()});
         try all.writer.writeAll(g.text);
     }
-    const named = try nameGroups(a, &tree, &defs, all.written());
+    const named = try nameGroups(a, &tree, "", &defs, all.written());
     defer a.free(named);
     try std.testing.expectEqual(@as(?usize, null), std.mem.indexOfScalar(u8, named, 0xff));
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, named, "\nAcDbBlockReference\n2\nGroup-1\n10\n0.000000\n20\n0.000000\n30\n0.000000\n41\n1.000000\n42\n1.000000\n43\n1.0\n50\n0.000000\n"));
@@ -12279,9 +13016,10 @@ test "emitFullQPoly: points scale by k, and a point that differs from the one be
     try std.testing.expectEqual([6]f64{ 0, 0, 0, 2540, 1016, 1270 }, blocks[0].box3);
     try std.testing.expect(tw.bbox[0] > tw.bbox[2]);
     const text = out.written();
-    try std.testing.expectEqual(@as(usize, 4), std.mem.count(u8, text, "70\n32\n"));
-    try std.testing.expect(std.mem.indexOf(u8, text, "10\n0.000000\n20\n0.000000\n30\n1270.000000\n70\n32\n") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "10\n2540.000000\n20\n1016.000000\n30\n1270.000000\n70\n32\n") != null);
+    // Four points are kept, so the closed polygon is one 3DFACE.
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, "\n3DFACE\n"));
+    try std.testing.expect(std.mem.indexOf(u8, text, "11\n0.000000\n21\n0.000000\n31\n1270.000000\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "13\n2540.000000\n23\n1016.000000\n33\n1270.000000\n") != null);
 }
 
 test "emitFullQPoly: a last point equal to the first in x, y and z is dropped, and one that differs in any axis is kept" {
@@ -12316,15 +13054,14 @@ test "emitFullQPoly: a last point equal to the first in x, y and z is dropped, a
     var out: std.Io.Writer.Allocating = .init(a);
     defer out.deinit();
     try std.testing.expectEqual(@as(usize, 3), try emitDefinition(&out.writer, &ctx, addr, 0, false, false, 0));
-    var polys = std.mem.splitSequence(u8, out.written(), "\nPOLYLINE\n");
-    _ = polys.next();
-    for ([_]usize{ 3, 4, 4 }) |want| {
-        const text = polys.next() orelse return error.TestUnexpectedResult;
-        try std.testing.expectEqual(want, std.mem.count(u8, text, "70\n32\n"));
-        // Flag 9 is a closed 3D polyline.
-        try std.testing.expect(std.mem.indexOf(u8, text, "\n70\n9\n") != null);
-    }
-    try std.testing.expect(polys.next() == null);
+    // The first keeps 3 points, a closed 3D polyline (flag 9); the others keep 4, one 3DFACE each.
+    const text = out.written();
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, "\nPOLYLINE\n"));
+    try std.testing.expectEqual(@as(usize, 3), std.mem.count(u8, text, "70\n32\n"));
+    try std.testing.expect(std.mem.indexOf(u8, text, "AcDb3dPolyline\n66\n1\n10\n0.0\n20\n0.0\n30\n0.0\n70\n9\n") != null);
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, text, "\n3DFACE\n"));
+    try std.testing.expect(std.mem.indexOf(u8, text, "13\n0.000000\n23\n0.000000\n33\n9.000000\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "13\n0.000000\n23\n10.000000\n33\n7.000000\n") != null);
 }
 
 test "emitFullQPoly: with face, four points are one 3DFACE, edge 4 hidden when open, and three points stay a POLYLINE" {
@@ -12358,6 +13095,44 @@ test "emitFullQPoly: with face, four points are one 3DFACE, edge 4 hidden when o
     try std.testing.expect(std.mem.indexOf(u8, text, "13\n-7.250000\n23\n15.750000\n33\n5.500000\n70\n8\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "13\n1.000000\n23\n2.000000\n33\n3.000000\n70\n0\n") != null);
     try std.testing.expectEqual([6]f64{ -7.25, -3.25, 0, 36.75, 24.5, 17 }, blocks[0].box3);
+}
+
+test "emitFullQPoly: without face, a closed polygon of four points is one 3DFACE, of five points three triangles with inner edges hidden, and an open one a POLYLINE" {
+    const a = std.testing.allocator;
+    var s = TestStream{};
+    defer s.deinit();
+    const def = try s.node(min_node_size, 16);
+    const open = try s.qpoly(&.{ .{ 4.5, -3.25, 1.5 }, .{ 36.75, 2, 9.25 }, .{ 29, 24.5, 17 }, .{ -7.25, 15.75, 5.5 } });
+    s.buf.items[open + 141] = 46;
+    _ = try s.qpoly(&.{ .{ 1, 1, 1 }, .{ 2, 1, 1 }, .{ 2, 2, 1 }, .{ 1, 2, 3 } });
+    // An image prop's plane: an 800 x 600 rectangle standing on y = 0 with a point at its foot's middle.
+    _ = try s.qpoly(&.{ .{ -400, 0, 0 }, .{ 0, 0, 0 }, .{ 400, 0, 0 }, .{ 400, 0, 600 }, .{ -400, 0, 600 } });
+    try s.end();
+    var tree = try parseTree(a, s.buf.items);
+    defer testFreeTree(&tree);
+    var tw = TestWalk.init();
+    defer tw.deinit();
+    var edges = std.ArrayList(Edge).empty;
+    defer edges.deinit(a);
+    var it = tree.children(tree.by_off.get(def).?);
+    while (it.next_()) |ci| try edges.append(a, .{ .owner = 0, .off = tree.off[ci], .td = tree.td[ci], .size = std.mem.readInt(u32, s.buf.items[tree.off[ci]..][0..4], .little) });
+    var blocks = [_]BlockDef{.{ .addr = 0x100 }};
+    var ctx = tw.walk(s.buf.items, &tree, edges.items, &blocks);
+    ctx.box3 = &blocks[0].box3;
+    var out: std.Io.Writer.Allocating = .init(a);
+    defer out.deinit();
+    var written: usize = 0;
+    for (edges.items) |e| if (e.td == 25) {
+        written += try emitFullQPoly(&out.writer, &ctx, e, 0x20, false);
+    };
+    try std.testing.expectEqual(@as(usize, 5), written);
+    const text = out.written();
+    try std.testing.expectEqual(@as(usize, 4), std.mem.count(u8, text, "\n3DFACE\n"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, "\nPOLYLINE\n"));
+    try std.testing.expect(std.mem.indexOf(u8, text, "13\n1.000000\n23\n2.000000\n33\n3.000000\n70\n0\n") != null);
+    // The pentagon's triangles: (4, 0, 1) hides 1-4, (4, 1, 2) hides 2-4 and 4-1, (2, 3, 4) hides 4-2.
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, text, "\n70\n12\n"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, "\n70\n13\n"));
 }
 
 test "blockCsgWire: a CSG tree declined as curved_face or curved_edge writes its cached wireframe" {
@@ -12942,9 +13717,14 @@ test "underGroupsOnly: plug-in text under a gorp group or a component group is l
     try std.testing.expect(!underGroupsOnly(&tree, s.buf.items, tree.by_off.get(in_comp).?, root));
 }
 
-test "PlanWriter.tagBody: plug-in text of a hidden class goes on 0 (hidden), and match mode leaves it out" {
+test "PlanWriter.tagBody: plug-in text of a hidden class goes on 0 (hidden), match mode leaves it out, and freeze_hidden puts it on its frozen class layer" {
     const gpa = std.testing.allocator;
-    for ([_]bool{ false, true }) |match| {
+    const Case = struct { omit: bool, freeze: bool, want: ?[]const u8 };
+    for ([_]Case{
+        .{ .omit = false, .freeze = false, .want = "MTEXT\n8\n0 (hidden)\n" },
+        .{ .omit = true, .freeze = false, .want = null },
+        .{ .omit = false, .freeze = true, .want = "MTEXT\n8\nRosetta-Hidden\n" },
+    }) |cs| {
         var s = TestStream{};
         defer s.deinit();
         const co = try s.node(class_visibility.record_size, class_visibility.node_type);
@@ -12964,10 +13744,11 @@ test "PlanWriter.tagBody: plug-in text of a hidden class goes on 0 (hidden), and
         var dctx = tw.walk(s.buf.items, &tree, &.{}, &.{});
         var names = std.AutoHashMap(u16, []const u8).init(gpa);
         defer names.deinit();
+        try names.put(50, "Rosetta-Hidden");
         var design = [_]DxfLayer{};
-        var lr = LayerRule{ .classes = &names, .design = &design };
+        var lr = LayerRule{ .classes = &names, .design = &design, .by_class = cs.freeze };
         defer lr.derived.deinit(gpa);
-        var cx = Complete{ .gpa = gpa, .stream = s.buf.items, .tree = &tree, .k = 1, .ref_off = 0, .ref_entries = 0, .def_offs = undefined, .classes = &names, .lr = &lr, .dctx = &dctx, .arena = .init(gpa), .omit_hidden = match };
+        var cx = Complete{ .gpa = gpa, .stream = s.buf.items, .tree = &tree, .k = 1, .ref_off = 0, .ref_entries = 0, .def_offs = undefined, .classes = &names, .lr = &lr, .dctx = &dctx, .arena = .init(gpa), .omit_hidden = cs.omit, .freeze_hidden = cs.freeze };
         defer cx.deinit();
         var body: std.Io.Writer.Allocating = .init(gpa);
         defer body.deinit();
@@ -12976,7 +13757,12 @@ test "PlanWriter.tagBody: plug-in text of a hidden class goes on 0 (hidden), and
         defer out.deinit();
         try PlanWriter.tagBody(&tree, &cx, &out.writer, body.written(), null);
         const o = out.written();
-        try std.testing.expectEqual(@as(usize, @intFromBool(!match)), std.mem.count(u8, o, "MTEXT\n8\n0 (hidden)\n"));
+        if (cs.want) |w| {
+            try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, o, w));
+        } else {
+            try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, o, "MTEXT\n"));
+        }
+        if (cs.freeze) try std.testing.expect(lr.derived.items[0].frozen);
         try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, o, "MTEXT\n8\n0\n"));
         try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, o, "LWPOLYLINE\n8\n0\n"));
     }
@@ -13067,25 +13853,28 @@ test "PlanWriter.tagBody: a group block body takes its td11 as scope, and in mat
     try std.testing.expectEqual(export_report.ScopeKind.group, cx.parts.items[0].scope_kind);
 }
 
-test "PlanWriter.tagBody: in match mode with --classes-as-layers, the untagged INSERT of an inner group takes the group's class layer" {
+test "PlanWriter.tagBody: in match mode with --classes-as-layers, the untagged INSERT of an inner group takes the group's class layer, and a td14 image of class None keeps None" {
     const gpa = std.testing.allocator;
-    // As above: plug-in 0 at 0x100, group 1 at 0x200 holding group 2 at 0x300 and line 3 at 0x400.
-    // Group 2 is of class 7, "Rosetta-Group"; the line's class 9 has no name.
-    var off = [_]usize{ 0x100, 0x200, 0x300, 0x400 };
-    var td = [_]u8{ parametric_node, 11, 11, 5 };
-    var parent = [_]u32{ Tree.no_node, 0, 1, 1 };
-    var links = [_]u32{Tree.no_node} ** 4;
+    // Plug-in 0 at 0x100 of class 8 ("Rosetta-Plugin"), group 1 at 0x200 holding group 2 at 0x300
+    // of class 7 ("Rosetta-Group"), line 3 at 0x400 of class 2 ("None") and td14 image 4 at 0x500
+    // of class 2 ("None").
+    var off = [_]usize{ 0x100, 0x200, 0x300, 0x400, 0x500 };
+    var td = [_]u8{ parametric_node, 11, 11, 5, unsup_nodes.paint_type };
+    var parent = [_]u32{ Tree.no_node, 0, 1, 1, 1 };
+    var links = [_]u32{Tree.no_node} ** 5;
     var tree = Tree{ .off = &off, .td = &td, .parent = &parent, .first_child = &links, .next_sibling = &links };
     defer tree.by_off.deinit(gpa);
     for (off, 0..) |o, i| try tree.by_off.put(gpa, o, @intCast(i));
-    var stream = [_]u8{0} ** 0x500;
-    for (off, [_]u16{ 0, 0, 7, 9 }) |o, c| {
+    var stream = [_]u8{0} ** 0x600;
+    for (off, [_]u16{ 8, 0, 7, 2, 2 }) |o, c| {
         std.mem.writeInt(u32, stream[o..][0..4], 0x40, .little);
         std.mem.writeInt(u16, stream[o + 0x20 ..][0..2], c, .little);
     }
     var names = std.AutoHashMap(u16, []const u8).init(gpa);
     defer names.deinit();
+    try names.put(2, "None");
     try names.put(7, "Rosetta-Group");
+    try names.put(8, "Rosetta-Plugin");
     var lr = LayerRule{ .classes = &names, .design = &.{}, .by_class = true };
     defer lr.derived.deinit(gpa);
     var tw = TestWalk.init();
@@ -13093,11 +13882,11 @@ test "PlanWriter.tagBody: in match mode with --classes-as-layers, the untagged I
     var dctx = tw.walk(&stream, &tree, &.{}, &.{});
     var cx = Complete{ .gpa = gpa, .stream = &stream, .tree = &tree, .k = 1, .ref_off = 0, .ref_entries = 0, .def_offs = undefined, .classes = &names, .lr = &lr, .dctx = &dctx, .arena = .init(gpa), .omit_hidden_layers = true };
     defer cx.deinit();
-    const body = child_mark ++ "768\n0\nINSERT\n8\n0\n" ++ child_mark ++ "1024\n0\nLINE\n8\n0\n";
+    const body = child_mark ++ "768\n0\nINSERT\n8\n0\n" ++ child_mark ++ "1024\n0\nLINE\n8\n0\n" ++ child_mark ++ "1280\n0\nIMAGE\n8\n0\n";
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
     try PlanWriter.tagBody(&tree, &cx, &out.writer, body, 1);
-    try std.testing.expectEqualStrings("0\nINSERT\n8\nRosetta-Group\n0\nLINE\n8\n0\n1001\nVWX_SOURCE\n1071\n1024\n1070\n5\n1071\n3\n1071\n0\n1071\n512\n", out.written());
+    try std.testing.expectEqualStrings("0\nINSERT\n8\nRosetta-Group\n0\nLINE\n8\nRosetta-Plugin\n1001\nVWX_SOURCE\n1071\n1024\n1070\n5\n1071\n3\n1071\n0\n1071\n512\n0\nIMAGE\n8\nNone\n1001\nVWX_SOURCE\n1071\n1280\n1070\n14\n1071\n4\n1071\n0\n1071\n512\n", out.written());
 }
 
 test "Complete.insert: in a block, a group's INSERT takes the group's class layer in match mode with --classes-as-layers, and the default keeps 0" {
@@ -13145,6 +13934,148 @@ test "writeLayer0As: every group 8 of layer 0 names the new layer, and nothing e
     defer out.deinit();
     try writeLayer0As(&out.writer, "0\nINSERT\n8\n0\n2\n0\n0\nATTRIB\n8\n0\n0\nSEQEND\n8\nL\n", "C");
     try std.testing.expectEqualStrings("0\nINSERT\n8\nC\n2\n0\n0\nATTRIB\n8\nC\n0\nSEQEND\n8\nL\n", out.written());
+}
+
+test "PlanWriter.emitChild: a td14 on a sheet layer is one IMAGE and its raster, and the model extents stay as they were" {
+    var c = TestCensus.init();
+    defer c.deinit();
+    _ = try c.layer(1, 1);
+    _ = try c.box();
+    try c.s.end();
+    _ = try c.layer(2, 2);
+    const img = try c.s.node(unsup_nodes.paint_test_size, unsup_nodes.paint_type);
+    unsup_nodes.paintTestNode(c.s.buf.items[img..][0..unsup_nodes.paint_test_size], 23, 17);
+    try c.s.end();
+    try c.finish(16, &.{});
+    const t = try main.TestComplete.run(&c);
+    defer t.deinit();
+    const a = std.testing.allocator;
+    var written: [128]usize = @splat(0);
+    var pw: PlanWriter = undefined;
+    pw.gpa = a;
+    pw.stream = t.cx.stream;
+    pw.cx = &t.cx;
+    pw.lr = &t.lr;
+    pw.written = &written;
+    pw.total = 0;
+    pw.paper = true;
+    // The fields the rest of `emitChild` reads, so that a td14 that misses the paper branch
+    // reaches the expectations below instead of undefined memory.
+    const opts = PointOptions{};
+    var filled = std.AutoHashMap(u16, void).init(a);
+    defer filled.deinit();
+    pw.opts = &opts;
+    pw.filled_classes = &filled;
+    pw.plan_only = false;
+    pw.fills = false;
+    pw.tree = &c.tree;
+    pw.k = 1;
+    pw.ref_off = c.ref_off;
+    pw.ref_entries = c.entries;
+    pw.plane_table = null;
+    pw.name_table = null;
+    pw.class_record = t.dctx.class_record;
+    pw.gen = t.dctx.gen;
+    pw.points = t.dctx.points;
+    pw.mask_points = t.dctx.mask_points;
+    pw.size_bad = t.dctx.size_bad;
+    pw.curve_bad = t.dctx.curve_bad;
+    pw.nn = 0;
+    pw.sp = 0;
+    pw.bbox = .{ std.math.inf(f64), std.math.inf(f64), -std.math.inf(f64), -std.math.inf(f64) };
+    pw.declined_body = 0;
+    pw.declined_zero = 0;
+    pw.unstroked_lines = 0;
+    pw.unstroked_n = 0;
+    pw.lw_unknown = 0;
+    const fr = PlanWriter.Frame{ .addr = 0, .depth = 1, .groups = false, .wall_products = false, .wall = false };
+    t.cx.images.on = true;
+    const bbox = t.cx.bbox;
+    const uses = t.cx.images.uses.items.len;
+    var out: std.Io.Writer.Allocating = .init(a);
+    defer out.deinit();
+    const e = Edge{ .owner = 0, .off = img, .td = unsup_nodes.paint_type, .size = unsup_nodes.paint_test_size };
+    try pw.emitChild(&out.writer, &t.layers.items[0], fr, e, 0);
+    try std.testing.expectEqual(@as(usize, 1), main.TestComplete.count(out.written(), "0\nIMAGE\n"));
+    try std.testing.expectEqual(uses + 1, t.cx.images.uses.items.len);
+    try std.testing.expectEqual(@as(usize, 1), written[unsup_nodes.paint_type]);
+    try std.testing.expectEqual(@as(usize, 1), pw.total);
+    try std.testing.expectEqual(bbox, t.cx.bbox);
+    // A td14 on a sheet layer that `decodeAt` refuses (e.g. a plane frame at +53) writes no
+    // entity and adds an omitted graphic row with the refusal detail, not an unreached row.
+    c.s.buf.items[img + 53] = 0x80;
+    out.clearRetainingCapacity();
+    try pw.emitChild(&out.writer, &t.layers.items[0], fr, e, 0);
+    try std.testing.expectEqual(@as(usize, 0), out.written().len);
+    const r = t.row(img).?;
+    try std.testing.expectEqual(export_report.Kind.graphic, r.kind);
+    try std.testing.expectEqual(export_report.Status.omitted, r.status);
+    try std.testing.expectEqual(export_report.Reason.missing_dxf_mapping, r.reason.?);
+    try std.testing.expectEqualStrings("L", r.layer.?);
+    try std.testing.expect(std.mem.endsWith(u8, r.detail.?, "unsupported_nodes plane_frame +53"));
+}
+
+/// A plane table of one frame, the identity moved by (10, 0, -100), as `isPlaneTable` reads it.
+fn testPlaneTable(c: *TestCensus) !usize {
+    const t = try c.s.node(130 + 96, 76);
+    @memcpy(c.s.buf.items[t + 80 ..][0..4], "TDMD");
+    @memcpy(c.s.buf.items[t + 86 ..][0..4], "NDPD");
+    std.mem.writeInt(u32, c.s.buf.items[t + 120 ..][0..4], 1, .little);
+    for ([_]f64{ 1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 0, -100 }, 0..) |v, j| std.mem.writeInt(u64, c.s.buf.items[t + 130 + 8 * j ..][0..8], @bitCast(v), .little);
+    return t;
+}
+
+test "complete export: a td14 in a plane frame is one IMAGE on a design layer and on a sheet layer, placed in the frame at z 0" {
+    var c = TestCensus.init();
+    defer c.deinit();
+    const table = try testPlaneTable(&c);
+    _ = try c.layer(1, 1);
+    const img = try c.s.node(unsup_nodes.paint_test_size, unsup_nodes.paint_type);
+    unsup_nodes.paintTestNode(c.s.buf.items[img..][0..unsup_nodes.paint_test_size], 23, 17);
+    c.s.buf.items[img + unsup_nodes.frame_flag_at] = 0x80;
+    // The header rect holds the box in the plan, so it moves with the frame's (10, 0).
+    for ([_]usize{ 112, 128 }) |at| {
+        const v: f64 = @bitCast(std.mem.readInt(u64, c.s.buf.items[img + at ..][0..8], .little));
+        std.mem.writeInt(u64, c.s.buf.items[img + at ..][0..8], @bitCast(v + 10), .little);
+    }
+    try c.s.end();
+    try c.finish(16, &.{});
+    const t = try main.TestComplete.run(&c);
+    defer t.deinit();
+    const a = std.testing.allocator;
+    t.cx.images.on = true;
+    t.cx.omit_hidden_layers = true;
+    const L = &t.layers.items[0];
+    const sc = CompleteScope{ .layer = L, .root = 0, .owner = H_BR_MODEL, .layer_z = 500 };
+    const e = Edge{ .owner = 0, .off = img, .td = unsup_nodes.paint_type, .size = unsup_nodes.paint_test_size };
+    var out: std.Io.Writer.Allocating = .init(a);
+    defer out.deinit();
+    t.cx.plane_table = null;
+    try std.testing.expect(!try t.cx.unsupportedNode(&out.writer, &sc, e, L));
+    try std.testing.expectEqualStrings("plane_frame +53", (try t.cx.unsupportedRefusal(img)).?);
+    t.cx.plane_table = table;
+    try std.testing.expect(try t.cx.unsupportedNode(&out.writer, &sc, e, L));
+    try std.testing.expectEqual(@as(?[]const u8, null), try t.cx.unsupportedRefusal(img));
+    // The insertion of paintTestNode, (-191.106, -159.124), moved by the frame's (10, 0), at z
+    // 0 and not at the layer's 500.
+    try std.testing.expectEqual(@as(usize, 1), main.TestComplete.count(out.written(), "0\nIMAGE\n"));
+    try std.testing.expectEqual(@as(usize, 1), main.TestComplete.count(out.written(), "10\n-181.105983\n20\n-159.123789\n30\n0.000000\n"));
+    // On a sheet layer, `PlanWriter.paperImage` reads the same frame.
+    var written: [128]usize = @splat(0);
+    var pw: PlanWriter = undefined;
+    pw.gpa = a;
+    pw.stream = t.cx.stream;
+    pw.cx = &t.cx;
+    pw.lr = &t.lr;
+    pw.written = &written;
+    pw.total = 0;
+    pw.paper = true;
+    pw.plane_table = table;
+    const fr = PlanWriter.Frame{ .addr = 0, .depth = 1, .groups = false, .wall_products = false, .wall = false };
+    out.clearRetainingCapacity();
+    try pw.emitChild(&out.writer, L, fr, e, 0);
+    try std.testing.expectEqual(@as(usize, 1), main.TestComplete.count(out.written(), "0\nIMAGE\n"));
+    try std.testing.expectEqual(@as(usize, 1), written[unsup_nodes.paint_type]);
 }
 
 test "PlanWriter.classOff: the default writes the plan of a node of a hidden class on the off layer, and not with --match-vectorworks, with or without --classes-as-layers, or on a sheet layer" {
@@ -13216,7 +14147,7 @@ test "PlanWriter.symbolAttdefs: a symbol plan block takes ATTDEFs when its defin
     try std.testing.expectEqual(@as(?[2]u32, null), try pw.symbolAttdefs(&.{ .addr = a_with, .container = true }));
 }
 
-test "PlanWriter.roofFace: a roof face with no address gives its td21 and td11 children, and a face with an address gives none" {
+test "PlanWriter.roofFace: a roof face gives its td21 outline and td11 group, and a face with an address and no td21 its td5 outline, td10 text and group" {
     var c = TestCensus.init();
     defer c.deinit();
     _ = try c.layer(1, 1);
@@ -13231,6 +14162,12 @@ test "PlanWriter.roofFace: a roof face with no address gives its td21 and td11 c
     try c.s.end();
     try c.s.end();
     const listed = c.ref(try c.s.node(309, 71), 3);
+    _ = try c.s.node(min_node_size, 76);
+    const corners = try c.s.node(144 + 16 * 3, 5);
+    const text = try c.s.node(min_node_size, 10);
+    const listed_group = try c.s.node(min_node_size, 11);
+    _ = try c.s.node(144 + 36 * 3, 21);
+    try c.s.end();
     try c.s.end();
     try c.s.end();
     try c.finish(16, &.{});
@@ -13243,8 +14180,15 @@ test "PlanWriter.roofFace: a roof face with no address gives its td21 and td11 c
     pw.opts = &opts;
     const fi = (pw.roofFace(.{ .owner = 0, .off = face, .td = 71, .size = 309 })).?;
     try std.testing.expectEqual(c.tree.by_off.get(face).?, fi);
-    try std.testing.expectEqual(@as(?u32, null), pw.roofFace(.{ .owner = 0, .off = listed, .td = 71, .size = 309 }));
+    const li = (pw.roofFace(.{ .owner = 0, .off = listed, .td = 71, .size = 309 })).?;
     var buf: [16]Edge = undefined;
+    const listed_kids = pw.frameChildren(PlanWriter.faceFrame(.{ .addr = 0x2000, .depth = 1, .groups = false, .wall_products = false, .wall = false }, li), &buf);
+    try std.testing.expectEqual(@as(usize, 3), listed_kids.len);
+    try std.testing.expectEqual(corners, listed_kids[0].off);
+    try std.testing.expectEqual(text, listed_kids[1].off);
+    try std.testing.expectEqual(listed_group, listed_kids[2].off);
+    try std.testing.expect(PlanWriter.faceFrame(.{ .addr = 0x2000, .depth = 0, .groups = true, .wall_products = false, .wall = false }, li).groups);
+    try std.testing.expect(!PlanWriter.faceFrame(.{ .addr = 0x2000, .depth = 1, .groups = false, .wall_products = false, .wall = false, .roof = true }, fi).groups);
     try std.testing.expect(pw.bareRoof(.{ .owner = 0, .off = roof, .td = 83, .size = min_node_size }));
     const kids = pw.frameChildren(PlanWriter.faceFrame(.{ .addr = 0x2000, .depth = 1, .groups = false, .wall_products = false, .wall = false, .roof = true }, fi), &buf);
     try std.testing.expectEqual(@as(usize, 2), kids.len);
@@ -13305,9 +14249,87 @@ test "PlanWriter.discoverLayer: the group of a roof face takes the block name 'G
         try std.testing.expectEqual(@as(?usize, 0), pw.container_index.get(group));
         const b = &pw.blocks.items[0];
         if (!planBlockKeepsName(b, &c.def_offs, &c.tree, &.{})) planBlockName(pw.blocks.items, b);
-        var names = try assignGroupNames(std.testing.allocator, &c.tree, pw.blocks.items);
+        var names = try assignGroupNames(std.testing.allocator, &c.tree, "", pw.blocks.items);
         defer names.deinit();
         try std.testing.expectEqualStrings("Group", b.name());
+    }
+}
+
+test "PlanWriter.emptyPlan: a definition whose 2D lies in a group with no reference-list entry keeps its plan" {
+    // A symbol definition holds a td11 group with ref 0 and a line in it, which names the
+    // group as its owner at +0x26 (address 0x9000, in no reference-list entry). The second
+    // case leaves the line out of `edges`, as --omit-hidden-classes does for a hidden class.
+    var c = TestCensus.init();
+    defer c.deinit();
+    const def = try c.container(16, 1);
+    const group = try c.container(11, 0);
+    const line = try testCompleteLine(&c, 0, 0, 10, 0);
+    try c.s.end();
+    try c.s.end();
+    try c.finish(4, &.{});
+    const stream = c.s.buf.items;
+    const group_addr: u64 = 0x9000;
+    std.mem.writeInt(u64, stream[line + 0x26 ..][0..8], group_addr, .little);
+    const def_addr = addrOf(stream, c.ref_off, c.entries, def).?;
+    try std.testing.expectEqual(@as(?u64, null), addrOf(stream, c.ref_off, c.entries, group));
+    var both = [_]Edge{
+        .{ .owner = def_addr, .off = group, .td = 11, .size = min_node_size },
+        .{ .owner = group_addr, .off = line, .td = 2, .size = 140 },
+    };
+    std.mem.sort(Edge, &both, {}, edgeLess);
+    var group_only = [_]Edge{both[0]};
+    if (group_only[0].td != 11) group_only[0] = both[1];
+    const opts = PointOptions{ .omit_hidden_classes = true };
+    for ([_][]Edge{ &both, &group_only }, [_]bool{ false, true }) |edges, empty| {
+        var pw: PlanWriter = undefined;
+        pw.gpa = std.testing.allocator;
+        pw.stream = stream;
+        pw.tree = &c.tree;
+        pw.ref_off = c.ref_off;
+        pw.ref_entries = c.entries;
+        pw.opts = &opts;
+        pw.edges = edges;
+        pw.plan_only = true;
+        pw.cx = null;
+        try std.testing.expectEqual(empty, pw.emptyPlan(def_addr));
+    }
+}
+
+test "PlanWriter.emptyPlan: an unaddressed group takes its owner from the first drawn child, and an owner of 0 is none" {
+    // Case 1: a td76 child naming another owner (0x7000) comes before the line, which names the
+    // group (0x9000); the owner is read past the td76, so the plan is kept. No edge has owner 0x7000. Case 2: the line names
+    // owner 0, and the edge with owner 0 is not taken as the group's, so the plan is empty.
+    for ([_]u64{ 0x9000, 0 }, [_]bool{ false, true }) |line_owner, empty| {
+        var c = TestCensus.init();
+        defer c.deinit();
+        const def = try c.container(16, 1);
+        const group = try c.container(11, 0);
+        const rec = try c.s.node(156, 76);
+        const line = try testCompleteLine(&c, 0, 0, 10, 0);
+        try c.s.end();
+        try c.s.end();
+        try c.finish(4, &.{});
+        const stream = c.s.buf.items;
+        std.mem.writeInt(u64, stream[rec + 0x26 ..][0..8], 0x7000, .little);
+        std.mem.writeInt(u64, stream[line + 0x26 ..][0..8], line_owner, .little);
+        const def_addr = addrOf(stream, c.ref_off, c.entries, def).?;
+        var edges = [_]Edge{
+            .{ .owner = def_addr, .off = group, .td = 11, .size = min_node_size },
+            .{ .owner = line_owner, .off = line, .td = 2, .size = 140 },
+        };
+        std.mem.sort(Edge, &edges, {}, edgeLess);
+        const opts = PointOptions{ .omit_hidden_classes = true };
+        var pw: PlanWriter = undefined;
+        pw.gpa = std.testing.allocator;
+        pw.stream = stream;
+        pw.tree = &c.tree;
+        pw.ref_off = c.ref_off;
+        pw.ref_entries = c.entries;
+        pw.opts = &opts;
+        pw.edges = &edges;
+        pw.plan_only = true;
+        pw.cx = null;
+        try std.testing.expectEqual(empty, pw.emptyPlan(def_addr));
     }
 }
 
@@ -13348,7 +14370,7 @@ test "PlanWriter.discoverLayer: a group on a layer takes 'Group'" {
         const b = &pw.blocks.items[0];
         groupPlanName(&c.tree, b);
         if (!planBlockKeepsName(b, &c.def_offs, &c.tree, &.{})) planBlockName(pw.blocks.items, b);
-        var names = try assignGroupNames(std.testing.allocator, &c.tree, pw.blocks.items);
+        var names = try assignGroupNames(std.testing.allocator, &c.tree, "", pw.blocks.items);
         defer names.deinit();
         try std.testing.expectEqualStrings("Group", b.name());
     }
@@ -13506,4 +14528,366 @@ test "sameTextKey: a td21 and a td5 with the same corners share the key of their
     const td5_key = try sameTextKey(a, td5.written(), null);
     try std.testing.expectEqual(td5_key, try sameTextKey(a, written.written(), try entityKey(a, plain.written())));
     try std.testing.expect(td5_key != try sameTextKey(a, written.written(), null));
+}
+
+test "pluginBlock: a plug-in block takes its type name in the default export as in --match-vectorworks, and one with no parameter format keeps VW_BLOCK_" {
+    const a = std.testing.allocator;
+    for ([_]main.TestComplete.Hidden{ .archive, .match }) |hidden| {
+        var c = TestCensus.init();
+        defer c.deinit();
+        _ = try c.layer(1, 1);
+        var pis: [3]usize = undefined;
+        for (&pis, [_]u32{ 8, 8, 9 }) |*pi, ref| {
+            pi.* = try c.s.node(336, parametric_node);
+            for (main.test_identity, 0..) |x, i| c.s.put(pi.* + 240 + 8 * i, x);
+            const rec = try c.s.node(96, 48);
+            std.mem.writeInt(u32, c.s.buf.items[rec + 80 ..][0..4], ref, .little);
+            _ = try c.s.node(120, 2);
+            try c.s.end();
+        }
+        try c.s.end();
+        try c.finish(16, &.{});
+        const t = try main.TestComplete.runFormats(&c, &.{}, mesh_document_entries, hidden, false, null, false, &.{
+            .{ 8, .{ .name = "Stake Object", .parameters = true } },
+            .{ 9, .{ .name = "Stake Record" } },
+        });
+        defer t.deinit();
+        var names: [3][]const u8 = undefined;
+        for (pis, &names) |off, *n| {
+            const bi = t.cx.block_of.get(c.tree.by_off.get(off).?).?;
+            n.* = t.cx.blocks.items[bi].name();
+        }
+        try std.testing.expectEqualStrings("Stake", names[0]);
+        try std.testing.expectEqualStrings("Stake-1", names[1]);
+        var want: [32]u8 = undefined;
+        try std.testing.expectEqualStrings(try std.fmt.bufPrint(&want, "VW_BLOCK_{X}", .{pis[2]}), names[2]);
+
+        // The plan writer names the plug-in blocks it writes the same way.
+        var gen = HandleGen{};
+        var pw: PlanWriter = undefined;
+        pw.gpa = a;
+        pw.stream = c.s.buf.items;
+        pw.name_table = null;
+        pw.tree = &c.tree;
+        pw.gen = &gen;
+        pw.formats = t.tw.formats;
+        pw.blocks = .empty;
+        defer pw.blocks.deinit(a);
+        pw.container_index = .init(a);
+        defer pw.container_index.deinit();
+        pw.cx = &t.cx;
+        for (pis, [_][]const u8{ "Stake", "Stake-1", "" }) |off, nm| {
+            const bi = try pw.pluginBlock(off);
+            if (nm.len != 0) try std.testing.expectEqualStrings(nm, pw.blocks.items[bi].name()) else try std.testing.expect(std.mem.startsWith(u8, pw.blocks.items[bi].name(), "VW_BLOCK_"));
+        }
+    }
+}
+
+test "emitDefinition: a polygon that a symbol's polygon owns (a hole) is written as an outline after it" {
+    const a = std.testing.allocator;
+    // The hole's owner is the address its polygon's td 76 record carries; with any other owner it is
+    // not the polygon's, and the next polygon of the definition ends the scan either way.
+    for ([_]u64{ 0x200, 0x300 }, [_]usize{ 3, 2 }) |hole_owner, want| {
+        var s = TestStream{};
+        defer s.deinit();
+        const layer = try s.node(128, 31);
+        const outline = try s.profile(&.{ .{ 0, 0, 0 }, .{ 100, 0, 0 }, .{ 100, 80, 0 }, .{ 0, 80, 0 } });
+        const rec = try s.node(128, 76);
+        const hole = try s.profile(&.{ .{ 30, 30, 0 }, .{ 70, 30, 0 }, .{ 70, 50, 0 } });
+        const next = try s.profile(&.{ .{ 200, 0, 0 }, .{ 300, 0, 0 }, .{ 300, 80, 0 } });
+        try s.end();
+        const addr: u64 = 0x100;
+        for ([_]usize{ outline, rec, hole, next }, [_]u64{ addr, 0x200, hole_owner, addr }) |off, o|
+            std.mem.writeInt(u64, s.buf.items[off + 0x26 ..][0..8], o, .little);
+        var tree = try parseTree(a, s.buf.items);
+        defer testFreeTree(&tree);
+        var tw = TestWalk.init();
+        defer tw.deinit();
+        try tw.classes.put(0, layer);
+        var edges = std.ArrayList(Edge).empty;
+        defer edges.deinit(a);
+        for ([_]usize{ outline, next }) |off|
+            try edges.append(a, .{ .owner = addr, .off = off, .td = 21, .size = std.mem.readInt(u32, s.buf.items[off..][0..4], .little) });
+        var blocks = [_]BlockDef{.{ .addr = addr }};
+        const ctx = tw.walk(s.buf.items, &tree, edges.items, &blocks);
+        var out: std.Io.Writer.Allocating = .init(a);
+        defer out.deinit();
+        const n = try emitDefinition(&out.writer, &ctx, addr, 0, false, false, 0);
+        try std.testing.expectEqual(want, n);
+        try std.testing.expectEqual(want, std.mem.count(u8, out.written(), "0\nLWPOLYLINE\n") + std.mem.count(u8, out.written(), "0\nPOLYLINE\n"));
+    }
+}
+
+test "emitMask: a white polygon that owns one hole writes 2 WIPEOUTs split at hole_mask_cut of its width, at the plan z" {
+    const a = std.testing.allocator;
+    // With the hole owned (0x200) the mask is split; with any other owner it is one WIPEOUT.
+    for ([_]u64{ 0x200, 0x300 }, [_]usize{ 2, 1 }) |hole_owner, want| {
+        var s = TestStream{};
+        defer s.deinit();
+        const layer = try s.node(128, 31);
+        const outline = try s.profile(&.{ .{ 0, 0, 0 }, .{ 100, 0, 0 }, .{ 100, 80, 0 }, .{ 0, 80, 0 } });
+        const rec = try s.node(128, 76);
+        const hole = try s.profile(&.{ .{ 30, 30, 0 }, .{ 70, 30, 0 }, .{ 70, 50, 0 }, .{ 30, 50, 0 } });
+        try s.end();
+        // A white solid fill with a line weight.
+        std.mem.writeInt(u16, s.buf.items[outline + 0x54 ..][0..2], 7, .little);
+        std.mem.writeInt(u16, s.buf.items[outline + 0x58 ..][0..2], mask_fill, .little);
+        std.mem.writeInt(i32, s.buf.items[outline + 0x64 ..][0..4], 1, .little);
+        for ([_]usize{ outline, rec, hole }, [_]u64{ 0x100, 0x200, hole_owner }) |off, o|
+            std.mem.writeInt(u64, s.buf.items[off + 0x26 ..][0..8], o, .little);
+        var tree = try parseTree(a, s.buf.items);
+        defer testFreeTree(&tree);
+        var tw = TestWalk.init();
+        defer tw.deinit();
+        try tw.classes.put(0, layer);
+        var blocks = [_]BlockDef{.{ .addr = 0x100 }};
+        var ctx = tw.walk(s.buf.items, &tree, &.{}, &blocks);
+        ctx.fills = true;
+        // A group block on a design layer: each WIPEOUT, split or not, takes the plan z.
+        ctx.plan_z = 13;
+        var out: std.Io.Writer.Allocating = .init(a);
+        defer out.deinit();
+        const e = Edge{ .owner = 0, .off = outline, .td = 21, .size = std.mem.readInt(u32, s.buf.items[outline..][0..4], .little) };
+        errdefer std.debug.print("{s}\n", .{out.written()});
+        try std.testing.expectEqual(want, try emitMask(&out.writer, &ctx, e, 0, null));
+        try std.testing.expectEqual(want, std.mem.count(u8, out.written(), "0\nWIPEOUT\n"));
+        try std.testing.expectEqual(want, std.mem.count(u8, out.written(), "\n30\n13.000000\n"));
+        // The right part comes first. Its insertion point is its lower-left corner, on the cut;
+        // the left part's is the outline's.
+        if (want == 2) {
+            const right = std.mem.indexOf(u8, out.written(), "\n10\n50.083000\n20\n0.000000\n").?;
+            const left = std.mem.indexOf(u8, out.written(), "\n10\n0.000000\n20\n0.000000\n").?;
+            try std.testing.expect(right < left);
+        }
+    }
+}
+
+test "emitMask: a white polygon that owns two holes writes one WIPEOUT over its outline" {
+    const a = std.testing.allocator;
+    var s = TestStream{};
+    defer s.deinit();
+    const layer = try s.node(128, 31);
+    const outline = try s.profile(&.{ .{ 0, 0, 0 }, .{ 100, 0, 0 }, .{ 100, 80, 0 }, .{ 0, 80, 0 } });
+    const rec = try s.node(128, 76);
+    const h1 = try s.profile(&.{ .{ 30, 30, 0 }, .{ 70, 30, 0 }, .{ 70, 50, 0 }, .{ 30, 50, 0 } });
+    const h2 = try s.profile(&.{ .{ 40, 60, 0 }, .{ 60, 60, 0 }, .{ 60, 70, 0 }, .{ 40, 70, 0 } });
+    try s.end();
+    std.mem.writeInt(u16, s.buf.items[outline + 0x54 ..][0..2], 7, .little);
+    std.mem.writeInt(u16, s.buf.items[outline + 0x58 ..][0..2], mask_fill, .little);
+    std.mem.writeInt(i32, s.buf.items[outline + 0x64 ..][0..4], 1, .little);
+    for ([_]usize{ outline, rec, h1, h2 }, [_]u64{ 0x100, 0x200, 0x200, 0x200 }) |off, o|
+        std.mem.writeInt(u64, s.buf.items[off + 0x26 ..][0..8], o, .little);
+    var tree = try parseTree(a, s.buf.items);
+    defer testFreeTree(&tree);
+    var tw = TestWalk.init();
+    defer tw.deinit();
+    try tw.classes.put(0, layer);
+    var blocks = [_]BlockDef{.{ .addr = 0x100 }};
+    var ctx = tw.walk(s.buf.items, &tree, &.{}, &blocks);
+    ctx.fills = true;
+    var out: std.Io.Writer.Allocating = .init(a);
+    defer out.deinit();
+    const e = Edge{ .owner = 0, .off = outline, .td = 21, .size = std.mem.readInt(u32, s.buf.items[outline..][0..4], .little) };
+    try std.testing.expectEqual(@as(usize, 1), try emitMask(&out.writer, &ctx, e, 0, null));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), "0\nWIPEOUT\n"));
+}
+
+test "groupLayerZ: a group on a design layer, also inside another group, takes the layer elevation; a group of a wall keeps 0" {
+    const a = std.testing.allocator;
+    var s = TestStream{};
+    defer s.deinit();
+    const layer = try s.node(128, 31);
+    const outer = try s.node(min_node_size, 11);
+    const inner = try s.node(min_node_size, 11);
+    try s.end();
+    try s.end();
+    _ = try s.node(min_node_size, 68);
+    const walled = try s.node(min_node_size, 11);
+    try s.end();
+    try s.end();
+    try s.end();
+    var tree = try parseTree(a, s.buf.items);
+    defer testFreeTree(&tree);
+    const layers = [_]DxfLayer{.{ .node = layer, .z = 13 }};
+    try std.testing.expectEqual(@as(f64, 13000), groupLayerZ(&tree, &layers, outer, 1000));
+    try std.testing.expectEqual(@as(f64, 13000), groupLayerZ(&tree, &layers, inner, 1000));
+    try std.testing.expectEqual(@as(f64, 0), groupLayerZ(&tree, &layers, walled, 1000));
+}
+
+test "Complete.block2d: in match mode a group block's polygon takes the walk's plan z, and one on a working plane keeps z 0" {
+    const gpa = std.testing.allocator;
+    var s = TestStream{};
+    defer s.deinit();
+    const layer = try s.node(128, 31);
+    const root = try s.node(min_node_size, 11);
+    const flat = try s.profile(&.{ .{ 0, 0, 0 }, .{ 100, 0, 0 }, .{ 100, 50, 0 } });
+    const planar = try s.profile(&.{ .{ 0, 0, 0 }, .{ 0, 70, 0 }, .{ 30, 70, 0 } });
+    s.buf.items[planar + 53] = 0x80;
+    for ([_]usize{ flat, planar }) |o| {
+        std.mem.writeInt(u16, s.buf.items[o + 0x54 ..][0..2], 7, .little);
+        std.mem.writeInt(u16, s.buf.items[o + 0x58 ..][0..2], mask_fill, .little);
+        std.mem.writeInt(i32, s.buf.items[o + 0x64 ..][0..4], 1, .little);
+    }
+    try s.end();
+    try s.end();
+    var tree = try parseTree(gpa, s.buf.items);
+    defer testFreeTree(&tree);
+    var tw = TestWalk.init();
+    defer tw.deinit();
+    try tw.classes.put(0, layer);
+    var dctx = tw.walk(s.buf.items, &tree, &.{}, &.{});
+    dctx.match = true;
+    dctx.plan_z = 13;
+    var names = std.AutoHashMap(u16, []const u8).init(gpa);
+    defer names.deinit();
+    var design = [_]DxfLayer{};
+    var lr = LayerRule{ .classes = &names, .design = &design };
+    defer lr.derived.deinit(gpa);
+    var cx = Complete{ .gpa = gpa, .stream = s.buf.items, .tree = &tree, .k = 1, .ref_off = 0, .ref_entries = 0, .def_offs = undefined, .classes = &names, .lr = &lr, .dctx = &dctx, .arena = .init(gpa), .omit_hidden_layers = true };
+    defer cx.deinit();
+    const ri = tree.by_off.get(root).?;
+    const fr = CompleteFrame{ .node = ri, .hybrid = false, .groups = true, .wall = false, .wall_products = false, .alternate = false };
+    const sc = CompleteScope{ .block = 0, .root = ri, .owner = 0 };
+    // With fills off each polygon writes its outline, with fills on its WIPEOUT (`emitBlockMask`).
+    for ([_]bool{ false, true }) |fills| {
+        dctx.fills = fills;
+        for ([_]usize{ flat, planar }, [_]bool{ true, false }) |o, lifted| {
+            var out: std.Io.Writer.Allocating = .init(gpa);
+            defer out.deinit();
+            const e = Edge{ .owner = 0, .off = o, .td = 21, .size = std.mem.readInt(u32, s.buf.items[o..][0..4], .little) };
+            try std.testing.expectEqual(Complete.Leaf.written, try cx.block2d(&out.writer, fr, &sc, e));
+            try std.testing.expectEqual(@as(usize, @intFromBool(fills)), std.mem.count(u8, out.written(), "0\nWIPEOUT\n"));
+            try std.testing.expectEqual(lifted, std.mem.indexOf(u8, out.written(), "\n13.0") != null);
+            try std.testing.expectEqual(@as(f64, 13), dctx.plan_z);
+        }
+    }
+}
+
+test "Complete.groupBody: in match mode the block of a group on a design layer holds its polygon at the layer elevation, and at 0 without match" {
+    const gpa = std.testing.allocator;
+    for ([_]bool{ false, true }) |match| {
+        var s = TestStream{};
+        defer s.deinit();
+        const layer = try s.node(128, 31);
+        const group = try s.node(min_node_size, 11);
+        const poly = try s.profile(&.{ .{ 0, 0, 0 }, .{ 100, 0, 0 }, .{ 100, 50, 0 } });
+        // A white fill: its WIPEOUT reads the plan z whatever the mode, so only the match check
+        // keeps it at 0 without match.
+        std.mem.writeInt(u16, s.buf.items[poly + 0x54 ..][0..2], 7, .little);
+        std.mem.writeInt(u16, s.buf.items[poly + 0x58 ..][0..2], mask_fill, .little);
+        std.mem.writeInt(i32, s.buf.items[poly + 0x64 ..][0..4], 1, .little);
+        try s.end();
+        try s.end();
+        var tree = try parseTree(gpa, s.buf.items);
+        defer testFreeTree(&tree);
+        var tw = TestWalk.init();
+        defer tw.deinit();
+        var dctx = tw.walk(s.buf.items, &tree, &.{}, &.{});
+        dctx.match = match;
+        dctx.fills = true;
+        try tw.classes.put(0, layer);
+        var names = std.AutoHashMap(u16, []const u8).init(gpa);
+        defer names.deinit();
+        var layers = [_]DxfLayer{.{ .node = layer, .z = 13 }};
+        var lr = LayerRule{ .classes = &names, .design = &layers };
+        defer lr.derived.deinit(gpa);
+        var ext = ExtRec{ .gpa = gpa };
+        defer ext.prims.deinit(gpa);
+        var cx = Complete{ .gpa = gpa, .stream = s.buf.items, .tree = &tree, .k = 1, .ref_off = 0, .ref_entries = 0, .def_offs = undefined, .classes = &names, .lr = &lr, .dctx = &dctx, .arena = .init(gpa), .omit_hidden_layers = match };
+        defer cx.deinit();
+        cx.layers = &layers;
+        cx.ext = &ext;
+        const bi = (try cx.groupBody(tree.by_off.get(group).?, &layers[0], false, false, false)).?;
+        const body = cx.group_bodies.get(bi).?;
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, body, "0\nWIPEOUT\n"));
+        try std.testing.expectEqual(match, std.mem.indexOf(u8, body, "\n13.0") != null);
+        try std.testing.expectEqual(@as(f64, 0), dctx.plan_z);
+    }
+}
+
+test "Complete.block2d: a black-filled polygon's HATCH and a black box's SOLID take the walk's plan z" {
+    const gpa = std.testing.allocator;
+    var s = TestStream{};
+    defer s.deinit();
+    const layer = try s.node(128, 31);
+    const root = try s.node(min_node_size, 11);
+    // Pattern 1 fills in the background colour at +0x58; 0x0101 is black.
+    const poly = try testFilledPolygon(&s, 5, test_plate, 0x0101, 0, 0);
+    const box = try s.node(188, 3);
+    for ([_]struct { usize, f64 }{ .{ 156, 0 }, .{ 164, 1 }, .{ 172, 40 }, .{ 180, 360 } }) |f| s.put(box + f[0], f[1]);
+    std.mem.writeInt(i32, s.buf.items[box + 0x50 ..][0..4], 2, .little);
+    std.mem.writeInt(u16, s.buf.items[box + 0x54 ..][0..2], 7, .little);
+    std.mem.writeInt(u16, s.buf.items[box + 0x58 ..][0..2], 0x0101, .little);
+    std.mem.writeInt(i32, s.buf.items[box + 0x64 ..][0..4], 1, .little);
+    try s.end();
+    try s.end();
+    var tree = try parseTree(gpa, s.buf.items);
+    defer testFreeTree(&tree);
+    var tw = TestWalk.init();
+    defer tw.deinit();
+    try tw.classes.put(0, layer);
+    var dctx = tw.walk(s.buf.items, &tree, &.{}, &.{});
+    dctx.fills = true;
+    dctx.plan_z = 13.5;
+    var names = std.AutoHashMap(u16, []const u8).init(gpa);
+    defer names.deinit();
+    var design = [_]DxfLayer{};
+    var lr = LayerRule{ .classes = &names, .design = &design };
+    defer lr.derived.deinit(gpa);
+    // Outside match mode `emitNode` writes outlines at z 0, so a 13.5 is the fill's.
+    var cx = Complete{ .gpa = gpa, .stream = s.buf.items, .tree = &tree, .k = 1, .ref_off = 0, .ref_entries = 0, .def_offs = undefined, .classes = &names, .lr = &lr, .dctx = &dctx, .arena = .init(gpa), .omit_hidden_layers = false };
+    defer cx.deinit();
+    const ri = tree.by_off.get(root).?;
+    const fr = CompleteFrame{ .node = ri, .hybrid = false, .groups = true, .wall = false, .wall_products = false, .alternate = false };
+    const sc = CompleteScope{ .block = 0, .root = ri, .owner = 0 };
+    for ([_]usize{ poly, box }, [_]u8{ 5, 3 }, [_][]const u8{ "0\nHATCH\n", "0\nSOLID\n" }) |o, td, kind| {
+        var out: std.Io.Writer.Allocating = .init(gpa);
+        defer out.deinit();
+        const e = Edge{ .owner = 0, .off = o, .td = td, .size = std.mem.readInt(u32, s.buf.items[o..][0..4], .little) };
+        errdefer std.debug.print("{s}\n", .{out.written()});
+        try std.testing.expectEqual(Complete.Leaf.written, try cx.block2d(&out.writer, fr, &sc, e));
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), kind));
+        try std.testing.expect(std.mem.indexOf(u8, out.written(), "\n13.5") != null);
+    }
+}
+
+test "emitContainerDefinition: a white patterned polygon in a group of a wall is one SOLID of colour 255, and in a plain group it is not" {
+    const a = std.testing.allocator;
+    for ([_]bool{ true, false }) |in_wall| {
+        var s = TestStream{};
+        defer s.deinit();
+        const layer = try s.node(128, 31);
+        if (in_wall) _ = try s.node(min_node_size, 68);
+        const group = try s.node(min_node_size, 11);
+        const piece = try testFilledPolygon(&s, 5, .{ 0, 0, 100, 10 }, mask_fill, 0, 0);
+        // Line style 0 and fill pattern 3, as a wall component stores them.
+        std.mem.writeInt(i32, s.buf.items[piece + 0x50 ..][0..4], 0, .little);
+        std.mem.writeInt(i32, s.buf.items[piece + 0x64 ..][0..4], 3, .little);
+        s.buf.items[piece + 0x63] = 1;
+        try s.end();
+        if (in_wall) try s.end();
+        try s.end();
+        var tree = try parseTree(a, s.buf.items);
+        defer testFreeTree(&tree);
+        var tw = TestWalk.init();
+        defer tw.deinit();
+        try tw.classes.put(0, layer);
+        var ctx = tw.walk(s.buf.items, &tree, &.{}, &.{});
+        ctx.fills = true;
+        var out: std.Io.Writer.Allocating = .init(a);
+        defer out.deinit();
+        _ = try emitContainerDefinition(&out.writer, &ctx, group, 0, 0);
+        try std.testing.expectEqual(@as(usize, @intFromBool(in_wall)), std.mem.count(u8, out.written(), "0\nSOLID\n"));
+        // In a plain group the fill is the block's white HATCH, also of colour 255.
+        if (in_wall) {
+            try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), "\n62\n255\n"));
+            try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, out.written(), "0\nHATCH\n"));
+        }
+        // Without fills the component has no wall piece, and the block draws its outline as in a plain group.
+        ctx.fills = false;
+        var bare: std.Io.Writer.Allocating = .init(a);
+        defer bare.deinit();
+        _ = try emitContainerDefinition(&bare.writer, &ctx, group, 0, 0);
+        try std.testing.expect(std.mem.count(u8, bare.written(), "POLYLINE\n") > 0);
+    }
 }

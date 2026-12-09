@@ -619,7 +619,8 @@ fn parseBits(s: []const u8) !f64 {
 fn run(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.gpa;
-    var args = std.process.Args.Iterator.init(init.minimal.args);
+    // Windows has no argument iterator without an allocator.
+    var args = try std.process.Args.Iterator.initAllocator(init.minimal.args, gpa);
     defer args.deinit();
     _ = args.next();
     const cmd = args.next() orelse return error.Usage;

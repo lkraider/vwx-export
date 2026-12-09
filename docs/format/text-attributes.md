@@ -82,7 +82,7 @@ insertion point along the text's up direction, in units of the text size (em):
 
 | `+232` | vertical alignment | attachment row | shift up |
 | --- | --- | --- | --- |
-| 1 | top of the text box | top (1-3) | 0.71484375 − ascent |
+| 1 | top of the text box | top (1-3) | cap height − ascent |
 | 2 | not seen in any document measured | kept at attachment 1 | — |
 | 3 | centre of the box | middle (4-6) | 0 |
 | 4 | baseline of the bottom line | bottom (7-9) | −0.21 |
@@ -90,20 +90,23 @@ insertion point along the text's up direction, in units of the text size (em):
 
 The column within the row is the horizontal alignment, 1 to 3. A justified text (4) keeps attachment 1. In the
 165 rosetta text nodes, `+232` holds 1 (80 nodes), 3 (60), 5 (18) and 4 (7), and `+233` holds 1 to 3 only. The
-rule fits 113 of the 116 drawn texts of the rosetta reference DXFs to 1e-3 em.
+rule fits all 116 drawn texts of the rosetta reference DXFs to 1e-3 em.
 
 ## The baseline is a font metric
 
 DXF wants the insertion point and the height measured at the cap height. The file stores neither: the cap height
-and the ascent are properties of the font, and the exporter supplies both as constants.
+and the ascent are properties of the font, and the exporter supplies both per font style (`TextStyle` in
+`src/writer2d.zig`).
 
-- **Cap height**: 183/256 = 0.71484375 of the text size. DXF group 40 is that times the size at `+22`. It is exact
-  on every drawn text measured (10 of 10 on two documents).
+- **Cap height**: 183/256 = 0.71484375 of the text size for Arial, and 1094/1536 = 0.7122395833333334 for
+  Helvetica Neue. DXF group 40 is that times the size at `+22`. It is exact on every drawn text measured (10 of 10 on
+  two documents, and the 3 Helvetica Neue texts of `plugin.combined.11`).
 - **Ascent**: the distance from the top of the text box to the baseline, as a fraction of the size. It is the one
-  value the exporter guesses. One measured document fits 0.905 exactly, another 0.900 exactly (2.1 mm out at 0.905);
-  21 of the 22 drawn texts of the rosetta reference DXFs fit 0.900. Neither value occurs as a double in the documents.
-  The default is 0.900, the value of the rosetta references. Some documents fit 0.905: `--text-ascent=0.905`
-  places their texts.
+  value the exporter guesses. One measured document fits 0.905 for Arial, another 0.900 (2.1 mm out at 0.905);
+  21 of the 22 drawn layer texts of the rosetta reference DXFs fit 0.900 for Arial, and the 3 Helvetica Neue plug-in
+  texts of `plugin.combined.11` fit 0.950. Neither value occurs as a double in the documents.
+  The default is 0.900 for Arial (`--text-ascent=0.905` overrides Arial's ascent for documents that fit 0.905) and
+  0.950 for Helvetica Neue.
 
 A wrong ascent shifts each label by a fixed fraction of its own height along its up direction and changes nothing
 else: layer, size and angle stay right. The header box gives the box height, `(top − bottom) / size`, 1.14875 and

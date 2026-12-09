@@ -177,7 +177,7 @@ RANK = {
 NEED = ("case", "profile", "state", "verdict", "note")
 def load(path):
     try:
-        lines = open(path).read().splitlines()
+        lines = open(path, encoding="utf-8").read().splitlines()
     except OSError as e:
         print("rosetta-check: %s" % e, file=sys.stderr)
         sys.exit(2)
@@ -233,7 +233,7 @@ base, run = load(sys.argv[1]), load(sys.argv[2])
 def corpus(path):
     path = (path[:-4] if path.endswith(".tsv") else path) + ".corpus"
     try:
-        kv = dict(line.split("\t", 1) for line in open(path).read().splitlines() if "\t" in line)
+        kv = dict(line.split("\t", 1) for line in open(path, encoding="utf-8").read().splitlines() if "\t" in line)
     except OSError:
         return "not recorded"
     return "rosetta %s, manifest %s" % (kv.get("rosetta", "-"), kv.get("manifest_sha256", "-"))
@@ -257,7 +257,7 @@ for key in sorted(set(base) | set(run)):
 print("rosetta-check: " + ", ".join("%s %d" % (k, v) for k, v in n.items()))
 openpath = os.path.join(os.path.dirname(sys.argv[1]), "open-rows.tsv")
 if os.path.isfile(openpath):
-    lines = open(openpath).read().splitlines()
+    lines = open(openpath, encoding="utf-8").read().splitlines()
     head = lines[0].split("\t")
     for line in lines[1:]:
         o = dict(zip(head, line.split("\t")))
@@ -269,7 +269,7 @@ if os.path.isfile(openpath):
 def report(path):
     path = (path[:-4] if path.endswith(".tsv") else path) + ".report.tsv"
     try:
-        return open(path).read().splitlines()
+        return open(path, encoding="utf-8").read().splitlines()
     except OSError:
         return None
 rb, rr = report(sys.argv[1]), report(sys.argv[2])
@@ -341,17 +341,21 @@ echo "rosetta-check: work in $WORK" >&2
 python3 -I - "$MANIFEST" "$ROSETTA_DIR" "$ROOT/tests/rosetta/extra-pairs.tsv" > "$WORK/pairs.tsv" <<'EOF' || exit 2
 import csv, json, os, sys
 manifest, root, extra = sys.argv[1], sys.argv[2], sys.argv[3]
+# The loop below splits each line into fields, the last one scope, so each line ends in \n alone. Python on Windows
+# ends a text line in \r\n, and scope would read `current\r`.
+sys.stdout.reconfigure(newline="\n")
 def resolve(p):
     if not p:
         return "-"
     return p if os.path.isabs(p) else os.path.join(root, p)
-m = json.load(open(manifest))
+m = json.load(open(manifest, encoding="utf-8"))
 if m.get("schema") != "rosetta-manifest/1":
     sys.exit("rosetta-check: unknown manifest schema %r" % m.get("schema"))
 profiles = {}
 def profile_json(profile):
     if profile not in profiles:
-        profiles[profile] = json.load(open(os.path.join(root, "driver/inventory/pack-skeleton/profiles", profile + ".json")))
+        path = os.path.join(root, "driver/inventory/pack-skeleton/profiles", profile + ".json")
+        profiles[profile] = json.load(open(path, encoding="utf-8"))
     return profiles[profile]
 def hidden(profile):
     return "omit" if profile_json(profile).get("state_overrides", {}).get("hidden_content") == "as_saved" else "-"
@@ -362,7 +366,7 @@ def scope(profile):
 def classes(profile):
     return "classes" if profile_json(profile).get("options", {}).get("classes_as_layers") else "-"
 pairs = [p for p in m["pairs"] if p["format"] == "dxf"]
-for r in csv.DictReader(open(extra), delimiter="\t"):
+for r in csv.DictReader(open(extra, encoding="utf-8"), delimiter="\t"):
     pairs.append(dict(r, state="artifact"))
 for p in sorted(pairs, key=lambda p: (p["case"], p["profile"])):
     print("\t".join([p["case"], p["profile"], p["state"], resolve(p.get("source_path")), resolve(p.get("artifact_path")),
@@ -403,7 +407,8 @@ os.environ["VWX"] = vwx
 _spec = importlib.util.spec_from_file_location("rosetta_explain", os.path.join(tools, "rosetta-explain.py"))
 explain = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(explain)
-entries = {(p["case"], p["profile"]): p for p in json.load(open(manifest))["pairs"] if p["format"] == "dxf"}
+pairs = json.load(open(manifest, encoding="utf-8"))["pairs"]
+entries = {(p["case"], p["profile"]): p for p in pairs if p["format"] == "dxf"}
 cols = ["case", "profile", "state", "verdict", "exit", "types", "ref_types", "layers", "ref_layers", "geom", "solid",
         "extent", "ref_extent", "blocks", "ref_blocks", "inserts", "ref_inserts", "attrib", "ref_attrib", "note",
         "hidden", "ref_hidden", "solids", "ref_solids", "geom_tol", "solids_tol", "extent_why"]
@@ -429,7 +434,7 @@ intents = {}
 def intent(path):
     if path not in intents:
         try:
-            i = json.load(open(os.path.join(root, path)))
+            i = json.load(open(os.path.join(root, path), encoding="utf-8"))
         except (OSError, ValueError):
             i = None
         intents[path] = i if i and i.get("schema") == "rosetta-intent/1" else None
@@ -540,7 +545,7 @@ def solidskey(col):
     return sorted(solidkey(i) for i in col.split(";"))
 def read(path):
     try:
-        return open(path).read().strip()
+        return open(path, encoding="utf-8").read().strip()
     except OSError:
         return None
 def audit(case, profile):
@@ -552,12 +557,12 @@ def audit(case, profile):
         return None
 # The profile per case whose hidden column is `omit`: Vectorworks leaves the hidden classes out.
 omit = {}
-for line in open(os.path.join(work, "pairs.tsv")):
+for line in open(os.path.join(work, "pairs.tsv"), encoding="utf-8"):
     f = line.rstrip("\n").split("\t")
     if f[6] == "omit":
         omit[f[0]] = f[1]
 print("\t".join(cols))
-for line in open(os.path.join(work, "pairs.tsv")):
+for line in open(os.path.join(work, "pairs.tsv"), encoding="utf-8"):
     case, profile, _, _, refpath = line.split("\t")[:5]
     d = os.path.join(work, case, profile)
     state, wc, ex = read(d + "/state"), read(d + "/working_copy"), read(d + "/exit")
@@ -627,7 +632,7 @@ for case in sorted(os.listdir(work)):
     err = os.path.join(work, case, "dxf.all-content", "dxf.err")
     if not os.path.isfile(err):
         continue
-    for line in open(err, errors="replace"):
+    for line in open(err, errors="replace", encoding="utf-8"):
         if not line.startswith('{"schema":"vwx-export/1"'):
             continue
         try:

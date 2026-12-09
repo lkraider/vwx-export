@@ -11,7 +11,9 @@ describes the source records.
 - **Dialect:** AC1032, the DXF version of AutoCAD 2018. Every record carries its handle, a unique id (group code
   5), and its owner (group 330), in the order AutoCAD writes them (`HandleGen` in `src/writer2d.zig`).
 - **Unit:** the document's own unit. The header stores `unitsPerInch` and a unit name, and `$INSUNITS`, the header
-  variable that names the drawing unit, is written from that unit (`vwx-export info` prints both).
+  variable that names the drawing unit, is written from that unit. `vwx-export info` prints the unit name, its
+  `unitsPerInch` and the `$INSUNITS` written; for a header with no unit block it prints that the export writes
+  millimetres.
   `--unit=mm|cm|m|in|ft` writes in another unit, and `$INSUNITS` follows the coordinates.
 - **Extent:** `$EXTMIN` and `$EXTMAX` bound the entities on layers that are on. Entities on the off
   layers below, end markers and worksheet images do not count. As in Vectorworks' own DXF, the plan INSERT of
@@ -75,7 +77,7 @@ An entity goes on the layer of its design layer, with these exceptions, in the o
 - Record fields attached to an object are ATTRIBs on its INSERT, closed by a SEQEND. A group whose own
   record comes before its members, in a layer or in a plug-in object, carries it the same way: the
   Marker and WhichOne of each Section-Elevation Marker group (`container.layer.frames_base`).
-  `--vw-records=0` writes no ATTRIB.
+  With `--match-vectorworks`, `--vw-records=0` writes no ATTRIB.
 
 ## Entities
 
@@ -87,13 +89,14 @@ VIEWPORT and WIPEOUT. Inside blocks it also writes MESH.
 - **2D geometry.** LINE, ARC, CIRCLE, ELLIPSE, LWPOLYLINE, POLYLINE, SPLINE, POINT and SOLID.
   docs/format/2d-geometry.md describes the source records they come from.
 - **Fills.** The rules are in docs/format/pens-colours.md:
-  - a white fill is a polygonal WIPEOUT, a mask with no image (`emitWipeout`);
+  - a white fill is a polygonal WIPEOUT, a mask with no image (`emitWipeout`); a white polyline with one hole is
+    masked by 2 WIPEOUTs, one on each side of the hole;
   - a solid colour fill is a solid HATCH (`emitHatch`);
   - a gradient fill is a gradient HATCH (`emitGradientHatch`);
   - an image fill is an IMAGE;
   - a hatch pattern on a plug-in object is LINEs clipped to the outline.
 
-  `--vw-fills=0` writes no WIPEOUT and no HATCH.
+  With `--match-vectorworks`, `--vw-fills=0` writes no WIPEOUT and no HATCH.
 - **Line types.** An outline drawn with a dash style takes it as an LTYPE named as the style, its elements in mm,
   and `$LTSCALE` is the layer scale in the drawing unit, as Vectorworks writes both (`resource.linetype.dashed`).
   A dash style taken from the class goes on the class layer with `--classes-as-layers`, and the entity is ByLayer
@@ -122,15 +125,20 @@ VIEWPORT and WIPEOUT. Inside blocks it also writes MESH.
     - the cached wire (its edges only);
     - polyface meshes of its B-surface faces, within 0.01 mm of the surface (0.1 mm with `--vw-acis=0`) and
       under a point budget.
+  - A NURBS surface on this path is a polyface mesh within the same tolerance. One that needs more grid points than
+    its budget to reach it is written at the last grid within the budget, and its stderr `mesh_budget` row gives the
+    points written and the deviation they reach.
   - `--no-spline-solids` sends every curved body to the faceted path. `--vw-acis=0` writes each face of
-    a faceted solid as a 3DFACE, with two cases for a CSG body with no cached facets. When the B-surface
-    mesher refuses every curved face of the body, the faceted path would write only its edges. The body
-    then stays an exact 3DSOLID, if the spline writer reads it (`nurbs.loft.closed`, a lofted surface). A
-    body whose curved faces are not B-surfaces, a solid of planes and spheres (`solid.csg.add`), is meshed
-    from its XT body within 0.1 mm and written as 3DFACEs with its loops drawn, in place of its edges; its stderr
-    row has the representation `xt_faces` (`src/sab_mesh.zig`). Each edge is sampled until the straight (u, v)
-    segment between two of its points stays within 0.1 mm of the edge on every curved face that uses it, so the
-    triangles of a sphere face cut by a plane stay within 0.1 mm of the cut.
+    a faceted solid as a 3DFACE, with three cases for a body with no cached facets. A CSG body whose curved
+    faces are not B-surfaces, a solid of planes and spheres (`solid.csg.add`), a CSG body whose B-surface
+    faces the B-surface mesher all refuses (`nurbs.loft.closed`, a lofted surface), and a sweep with no
+    cached wire whose one curved face is a whole horn torus, a circle turned about an axis that touches it
+    (`solid.sweep.circle`), are meshed from their XT body within 0.1 mm and written as 3DFACEs with their loops drawn,
+    in place of their edges; the stderr row has the representation `xt_faces` (`src/sab_mesh.zig`). The default export
+    keeps the horn torus sweep an exact 3DSOLID. When a face of the second kind does not mesh, the row adds
+    `xt faces declined: <reason>` and the body stays an exact 3DSOLID if the spline writer reads it, and else its edges.
+    Each edge is sampled until the straight (u, v) segment between two of its points stays within 0.1 mm of the edge on
+    every curved face that uses it, so the triangles of a sphere face cut by a plane stay within 0.1 mm of the cut.
 - **Meshes.** A mesh object (type 40) is one MESH with its stored vertices and faces in stored order
   (`src/mesh.zig`).
 
@@ -140,20 +148,28 @@ VIEWPORT and WIPEOUT. Inside blocks it also writes MESH.
 |---|---|
 | (none) | Every design layer, symbol and plug-in the walk reaches, hidden content included, on the off layers above. |
 | `--match-vectorworks` | Leaves out the content that goes on off layers, as Vectorworks' export does. Their objects get `unreached` rows with the cause `hidden_layer` or `hidden_class`. |
+| `--vw-export=all-design` | With `--match-vectorworks`, writes design layers saved hidden as visible DXF layers, without `(hidden)` in the layer name (`exportDxf` in `src/complete_export.zig`). It cannot be combined with `--vw-export=current-layer`. |
 | `--omit-hidden-classes` | Leaves out the objects of each class the document saves as hidden. rosetta-check scores the Top/Plan profile `dxf.top-plan` with it. |
 | `--hide-class=NAME`, `--hide-class-ref=N` | Leave out the objects of one class, by name or by class number. They repeat, and work with or without `--match-vectorworks`. |
 | `--classes-as-layers` | Every entity on the layer named by its class (see Layers). |
 | `--no-spline-solids` | Every curved solid faceted. |
-| `--vw-<option>=<value>` | One option of the Vectorworks DWG/DXF export dialog, with `--match-vectorworks`. Each option takes the value the export writes. `vwx-export help` lists them and the other values that work. |
+| `--vw-<option>=<value>` | One option of the Vectorworks DWG/DXF export dialog, with `--match-vectorworks`. Each option takes the value the export writes. `vwx-export dxf --help` lists them and the other values that work. |
 | `--unit=U` | Write in unit U (mm, cm, m, in, ft) instead of the document's own. |
 
 ## The report
 
-stdout gets one line: `entities`, the model-space records apart from INSERTs and their VERTEX, SEQEND
-and ATTRIB records; `inserts`, the model-space INSERTs; and `blocks`, the BLOCK records apart from
-`*Model_Space` and `*Paper_Space`. The counts are read off the written DXF.
+stdout gets a line that counts what the export wrote: the DXF's path, size and version, `complete` or `partial`,
+`layers`; `entities`, the model-space records apart from INSERTs and their VERTEX, SEQEND and ATTRIB records;
+`blocks`, the BLOCK records apart from `*Model_Space` and `*Paper_Space`; `inserts`, the model-space INSERTs; and
+`solids`, the ACIS solids. The counts are read off the written DXF. Then come:
+- `unread`, the records of a Vectorworks 2008 file that the export does not read, and the export is `partial`;
+  or `empty` when nothing was written;
+- `extents`, the x and y range of the drawing in the DXF's unit;
+- `spline solids`, the spline solids written and declined by node type, in the default export (not with
+  `--vw-acis=0` or `--no-spline-solids`).
 
-stderr gets one `vwx-export/1` JSON row for:
+stderr starts with the warnings about the input as plain lines, such as a format version that has not been
+measured or a header with no unit block. Then it gets one `vwx-export/1` JSON row for:
 - each 3D object the export wrote as an approximation (`fallback`), wrote nothing for (`omitted`) or did
   not reach (`unreached`);
 - each 2D graphic node that wrote no DXF entity: its type has no writer, or the writer does not take
@@ -175,8 +191,8 @@ A summary row (`"kind":"summary"`) comes last. It counts every outer 3D object a
 `omitted`, `alternate` or `unreached`, and gives the number of parts rows in `parts_rows`. Its `entities`,
 `inserts` and `blocks` fields count what the complete walk (`Complete`) wrote in model space and inside its
 blocks, `INSERT`s included, so they differ from the stdout line's model-space counts.
-`src/export_report.zig` defines the fields. stderr ends with the `timings` block that every command
-prints.
+`src/export_report.zig` defines the fields. stderr ends with two `timings` blocks: the export's phases, then the
+command's.
 
 ```sh
 vwx-export dxf in.vwx out.dxf 2> report.jsonl

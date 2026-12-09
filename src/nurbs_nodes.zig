@@ -1235,6 +1235,9 @@ pub const MeshOptions = struct {
     /// Largest allowed deviation in document units.
     tol: f64,
     flip: bool = false,
+    /// A rectangle grid that would need more than `Limits.max_mesh_points` returns its last
+    /// grid within them, its deviation above `tol` (`bspline.MeshOptions.best_effort`).
+    best_effort: bool = false,
 };
 
 /// How `mesh` built the triangles.
@@ -1274,7 +1277,7 @@ pub fn mesh(gpa: Allocator, s: *const Surface, place: bspline.Place, opts: MeshO
             if (s.rational and s.planar != null and s.planar.? * place.scale <= opts.tol) {
                 if (try planarGrid(gpa, s, place, opts, limits)) |m| return .{ .mesh = m, .method = .planar_grid };
             }
-            const m = try s.surface.mesh(gpa, place, s.trim_rect, .{ .tol = opts.tol, .flip = opts.flip, .max_points = limits.max_mesh_points });
+            const m = try s.surface.mesh(gpa, place, s.trim_rect, .{ .tol = opts.tol, .flip = opts.flip, .max_points = limits.max_mesh_points, .best_effort = opts.best_effort });
             return .{ .mesh = m, .method = .rectangle_grid };
         },
         .unsupported => return error.TrimNotAffine,
@@ -2105,6 +2108,14 @@ test "decodeSurface: one line of constant u around a cone keeps the band to the 
     defer m.mesh.deinit(gpa);
     try testing.expectEqual(MeshMethod.rectangle_grid, m.method);
     for (m.mesh.pts) |p| try testing.expect(p[2] >= 5 - 1e-9 and p[2] <= 10 + 1e-9);
+    // A grid over the point limit is refused, or with best_effort written at the last grid
+    // within the limit, its deviation above the tolerance.
+    try testing.expectError(error.ToleranceNotReached, mesh(gpa, &s, .{}, .{ .tol = 1e-9 }, .{ .max_mesh_points = 64 }));
+    const b = try mesh(gpa, &s, .{}, .{ .tol = 1e-9, .best_effort = true }, .{ .max_mesh_points = 64 });
+    defer b.mesh.deinit(gpa);
+    try testing.expectEqual(MeshMethod.rectangle_grid, b.method);
+    try testing.expect(b.mesh.pts.len <= 64 and b.mesh.tris.len > 0);
+    try testing.expect(b.mesh.deviation > 1e-9);
 }
 
 test "decodeSurface: two lines of constant u around a cone keep the band between them" {

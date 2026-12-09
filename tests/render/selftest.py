@@ -53,10 +53,11 @@ import importlib.util
 import io
 import math
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "..", "..", "tools", "render-dxf.py")
@@ -183,7 +184,7 @@ def main():
 
     def write(name, text):
         p = os.path.join(tmp, name)
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8") as fh:
             fh.write(text)
         made.append(p)
         return p
@@ -284,7 +285,26 @@ def main():
         os.remove(os.path.join(scratch, name))
     os.rmdir(scratch)
     case("raster-helper", exe is not None and not bad,
-         "zig not found" if exe is None else "differs: %s" % (bad or "none"))
+         "not built: %s" % mod.raster_build.reason if exe is None else "differs: %s" % (bad or "none"))
+
+    # raster-reason: a failed build names the compiler's first line, not a missing zig
+    saved = {k: os.environ.get(k) for k in ("ZIG", "VWX_TMP_DEFAULT")}
+    base = tempfile.mkdtemp(prefix="render-raster-reason-")
+    # Python stands in for a zig whose build fails: it cannot open "build-exe" and exits 2.
+    os.environ.update(ZIG=sys.executable, VWX_TMP_DEFAULT=base)
+    try:
+        with redirect_stderr(io.StringIO()):
+            got = mod.raster_build.build("exe")
+        why = mod.raster_build.reason
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(base)
+    case("raster-reason", got is None and why.startswith("zig build-exe of raster.zig failed: ") and
+         "build-exe" in why.split(": ", 1)[1], "reason %r" % why)
 
     # unknown-type, through the command line so the exit status is the process's own
     p = write("unknown.dxf", dxf([line(0, 0, 1, 1), ("HELIX", [(8, "0"), (10, 0), (20, 0)])]))

@@ -590,7 +590,8 @@ fn keepsAttributes(f: RecordFormat) bool {
 ///
 /// A definition with `every` set takes every record child whose format is not a
 /// parameter format. A design-layers reference writes the 'Plant Record' and
-/// IFC records of each 'Plant' plug-in as ATTRIBs on its (3D) INSERT. Those records follow the
+/// IFC records of each 'Plant' plug-in as ATTRIBs on its (3D) INSERT, and omits a template
+/// 'Plant Record' on a symbol definition (`!plugin`). Those records follow the
 /// plug-in's `11 76` children. It writes both IFC records of a cooker hood symbol
 /// definition, 64 tags. A record that directly follows a symbol instance child is the record
 /// of that instance, not of the plug-in: entertainment.seating_section.single holds 60 seats,
@@ -648,6 +649,7 @@ pub fn attributeRecords(
         }
         started = true;
         const ref = std.mem.readInt(u32, stream[tree.off[j] + 80 ..][0..4], .little);
+        if (!plugin) if (formats.plant) |p| if (p.ref == ref) continue;
         if (all and (of_instance or formats.wide.contains(ref))) continue;
         const f = formats.get(ref) orelse {
             missing_format.* += 1;
@@ -669,6 +671,7 @@ pub fn attributeRecords(
         if (td == 0 or isGraphic(td)) break;
         if (td != 48) continue;
         const ref = std.mem.readInt(u32, stream[tree.off[sib] + 80 ..][0..4], .little);
+        if (!plugin) if (formats.plant) |p| if (p.ref == ref) continue;
         const f = formats.get(ref) orelse {
             missing_format.* += 1;
             continue;
@@ -785,12 +788,12 @@ pub fn writeAttribs(
 /// Write the `ATTDEF`s of block `b` from the records of definition `di[0]` and instance `di[1]`.
 /// They share the lower-left corner of the definition's 2D box at +112 and +120. A lamp
 /// symbol with an empty box there holds its point at +180 and +188.
-pub fn blockAttdefs(w: anytype, gpa: Allocator, stream: []const u8, tree: *const Tree, formats: *const Formats, missing_format: *usize, b: *const BlockDef, di: [2]u32, k: f64, gen: *HandleGen) !usize {
+pub fn blockAttdefs(w: anytype, gpa: Allocator, stream: []const u8, tree: *const Tree, formats: *const Formats, missing_format: *usize, b: *const BlockDef, di: [2]u32, layer: []const u8, k: f64, gen: *HandleGen) !usize {
     const inst = if (tree.td[di[0]] == parametric_node) di[1] else di[0];
     var recs = try attributeRecords(gpa, stream, tree, formats, di[0], inst, missing_format, true);
     defer recs.deinit(gpa);
     const p = attdefPoint(stream, tree, di[0]) orelse return 0;
-    return writeAttdefs(w, stream, tree, recs.items, formats, b.record_handle, p[0] * k, p[1] * k, attrib_height_mm * k, gen);
+    return writeAttdefs(w, stream, tree, recs.items, formats, b.record_handle, layer, p[0] * k, p[1] * k, attrib_height_mm * k, gen);
 }
 
 fn attdefPoint(stream: []const u8, tree: *const Tree, def: u32) ?[2]f64 {
@@ -838,11 +841,11 @@ pub fn attribOcsPoint(stream: []const u8, tree: *const Tree, def: ?u32, f: FullP
     return .{ f.ins[0] + @cos(r) * x - @sin(r) * y, f.ins[1] + @sin(r) * x + @cos(r) * y, f.ins[2] };
 }
 
-/// Write one `ATTDEF` per field of `recs` at `x`, `y`, and return the count. A design-layers
-/// reference writes the same tags as the `ATTRIB`s of every `INSERT` of the block,
+/// Write one `ATTDEF` per field of `recs` on `layer` at `x`, `y`, and return the count. A
+/// design-layers reference writes the same tags as the `ATTRIB`s of every `INSERT` of the block,
 /// in all 191 blocks of one document that hold `ATTDEF`s. The default value is the field value of the instance,
 /// and colour 0 is ByBlock.
-fn writeAttdefs(w: anytype, stream: []const u8, tree: *const Tree, recs: []const u32, formats: *const Formats, owner: u32, x: f64, y: f64, height: f64, gen: *HandleGen) !usize {
+fn writeAttdefs(w: anytype, stream: []const u8, tree: *const Tree, recs: []const u32, formats: *const Formats, owner: u32, layer: []const u8, x: f64, y: f64, height: f64, gen: *HandleGen) !usize {
     var buf: [4096]u8 = undefined;
     var n: usize = 0;
     for (recs) |rec| {
@@ -854,10 +857,10 @@ fn writeAttdefs(w: anytype, stream: []const u8, tree: *const Tree, recs: []const
             const tag = attributeTag(&tagbuf, fl.name);
             if (tag.len == 0) continue;
             const v = recordValue(stream, tree, formats, rec, f, fl, rb, &buf) orelse continue;
-            try w.print("0\nATTDEF\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n0\n62\n0\n100\nAcDbText\n" ++
+            try w.print("0\nATTDEF\n5\n{X}\n330\n{X}\n100\nAcDbEntity\n8\n{s}\n62\n0\n100\nAcDbText\n" ++
                 "10\n{d:.6}\n20\n{d:.6}\n30\n0.0\n40\n{d:.6}\n1\n{s}\n" ++
                 "100\nAcDbAttributeDefinition\n3\n\n2\n{s}\n70\n1\n280\n0\n71\n1\n72\n0\n11\n0.0\n21\n0.0\n31\n0.0\n", .{
-                gen.take(), owner, x, y, height, v, tag,
+                gen.take(), owner, layer, x, y, height, v, tag,
             });
             n += 1;
         }
@@ -1672,6 +1675,7 @@ const plugin_type_names = [_][2][]const u8{
     .{ "Light Position Obj", "Parametric Object" }, // design layers
     .{ "Lighting Pipe", "Parametric Object" }, // design layers
     .{ "Soft Goods", "Parametric Object" }, // design layers
+    .{ "SurveyPoint", "Survey Point" }, // design layers, top plan
 };
 
 /// The block name of plug-in `ci` from its first record whose format is a parameter format:
@@ -1742,10 +1746,14 @@ fn uniqueName(blocks: []const BlockDef, also: []const BlockDef, base: []const u8
 }
 
 /// Names `b` '<name> (2D)', the name Vectorworks gives the plan block of a hybrid symbol.
-/// A plug-in type name takes its number after the suffix, as 'Slab (2D)-1'.
+/// A plug-in type name takes its number after the suffix, as 'Slab (2D)-1'. The trailing
+/// spaces of the name stay before the suffix, as in 'Chair 01    (2D)', as `threeDName`
+/// keeps them before ' (3D)'.
 pub fn planBlockName(blocks: []const BlockDef, b: *BlockDef) void {
     if (b.sep == '-') b.name_len = b.base_len;
-    suffixBlockName(blocks, &.{}, b, " (2D)", b.sep);
+    var sfx: [13]u8 = @splat(' ');
+    @memcpy(sfx[b.trail..][0..5], " (2D)");
+    suffixBlockName(blocks, &.{}, b, sfx[0 .. b.trail + 5], b.sep);
 }
 
 /// Names `b` `<layer> (view)`, the block of a layer's view. A layer name can be longer than
@@ -1910,6 +1918,19 @@ test "planBlockName: the ' (2D)' name of a hybrid symbol gets a suffix when anot
     try std.testing.expectEqualStrings("Foo (2D)_1", blocks[1].name());
     planBlockName(&blocks, &blocks[0]);
     try std.testing.expectEqualStrings("foo (2d) (2D)", blocks[0].name());
+}
+
+test "planBlockName: a symbol name that ends in spaces keeps them before ' (2D)', and no name ends in a space" {
+    var blocks: [2]BlockDef = .{ .{ .addr = 1, .trail = 3 }, .{ .addr = 2 } };
+    for (&blocks, [_][]const u8{ "Chair 01", "Lamp" }) |*b, n| {
+        @memcpy(b.name_buf[0..n.len], n);
+        b.name_len = n.len;
+    }
+    planBlockName(&blocks, &blocks[0]);
+    try std.testing.expectEqualStrings("Chair 01    (2D)", blocks[0].name());
+    planBlockName(&blocks, &blocks[1]);
+    try std.testing.expectEqualStrings("Lamp (2D)", blocks[1].name());
+    for (blocks) |b| try std.testing.expect(!std.mem.endsWith(u8, b.name(), " "));
 }
 
 test "writeSymbolInsert: native points p M + k t equal the DXF INSERT's points for each kind of matrix" {
@@ -2365,6 +2386,10 @@ test "pluginTypeName: a plug-in takes its parameter format name, mapped through 
     try formats.wide.put(std.testing.allocator, 13, "Light Position Obj");
     std.mem.writeInt(u32, c.s.buf.items[r + 80 ..][0..4], 13, .little);
     try std.testing.expectEqualStrings("Parametric Object", pluginTypeName(s, &c.tree, &formats, c.tree.by_off.get(other).?).?);
+    try formats.wide.put(std.testing.allocator, 14, "SurveyPoint");
+    std.mem.writeInt(u32, c.s.buf.items[r + 80 ..][0..4], 14, .little);
+    try std.testing.expectEqualStrings("Survey Point", pluginTypeName(s, &c.tree, &formats, c.tree.by_off.get(other).?).?);
+    std.mem.writeInt(u32, c.s.buf.items[r + 80 ..][0..4], 13, .little);
 
     var blocks = [2]BlockDef{ .{ .addr = 0 }, .{ .addr = 1 } };
     for (&blocks, 0..) |*b, i| b.name_len = (try std.fmt.bufPrint(&b.name_buf, "VW_BLOCK_{d}", .{i})).len;
@@ -2414,6 +2439,52 @@ test "attributeRecords: a plug-in takes the records of its leading run only" {
     var r2 = try attributeRecords(a, s.buf.items, &tree, &formats, n2, n2, &missing, false);
     defer r2.deinit(a);
     try std.testing.expectEqual(@as(usize, 0), r2.items.len);
+    try std.testing.expectEqual(@as(usize, 0), missing);
+}
+
+test "attributeRecords: formats.plant is kept on a plug-in and skipped on a symbol definition and its instances" {
+    const a = std.testing.allocator;
+    var s = TestStream{};
+    defer s.deinit();
+    _ = try s.node(128, 31);
+    const sym = try s.node(min_node_size, 16);
+    const sym_plant = try s.node(84, 48);
+    std.mem.writeInt(u32, s.buf.items[sym_plant + 80 ..][0..4], 131, .little);
+    const sym_ifc = try s.node(84, 48);
+    std.mem.writeInt(u32, s.buf.items[sym_ifc + 80 ..][0..4], 1, .little);
+    try s.end();
+    const inst = try s.node(280, 15);
+    const inst_plant = try s.node(84, 48);
+    std.mem.writeInt(u32, s.buf.items[inst_plant + 80 ..][0..4], 131, .little);
+    const inst_ifc = try s.node(84, 48);
+    std.mem.writeInt(u32, s.buf.items[inst_ifc + 80 ..][0..4], 1, .little);
+    const plug = try s.node(min_node_size, parametric_node);
+    const plug_plant = try s.node(84, 48);
+    std.mem.writeInt(u32, s.buf.items[plug_plant + 80 ..][0..4], 131, .little);
+    const plug_ifc = try s.node(84, 48);
+    std.mem.writeInt(u32, s.buf.items[plug_ifc + 80 ..][0..4], 1, .little);
+    try s.end();
+    try s.end();
+    var tree = try parseTree(a, s.buf.items);
+    defer testFreeTree(&tree);
+    var formats = Formats{ .arena = std.heap.ArenaAllocator.init(a), .match = true };
+    defer formats.arena.deinit();
+    const fa = formats.arena.allocator();
+    try formats.map.put(fa, 1, .{ .name = "IFC", .fields = &.{ .{ .style = 0, .offset = 0, .name = "IFC_UUID" }, .{ .style = 0, .offset = 0, .name = "instanceID" } } });
+    formats.plant = .{ .ref = 131, .format = .{ .name = "Plant Record", .fields = &.{.{ .style = 4, .offset = 0, .name = "ID" }} } };
+    var missing: usize = 0;
+    const sym_i = tree.by_off.get(sym).?;
+    const inst_i = tree.by_off.get(inst).?;
+    const plug_i = tree.by_off.get(plug).?;
+    var r_sym = try attributeRecords(a, s.buf.items, &tree, &formats, sym_i, sym_i, &missing, true);
+    defer r_sym.deinit(a);
+    try std.testing.expectEqualSlices(u32, &.{tree.by_off.get(sym_ifc).?}, r_sym.items);
+    var r_inst = try attributeRecords(a, s.buf.items, &tree, &formats, sym_i, inst_i, &missing, true);
+    defer r_inst.deinit(a);
+    try std.testing.expectEqualSlices(u32, &.{tree.by_off.get(inst_ifc).?}, r_inst.items);
+    var r_plug = try attributeRecords(a, s.buf.items, &tree, &formats, plug_i, plug_i, &missing, true);
+    defer r_plug.deinit(a);
+    try std.testing.expectEqualSlices(u32, &.{ tree.by_off.get(plug_plant).?, tree.by_off.get(plug_ifc).? }, r_plug.items);
     try std.testing.expectEqual(@as(usize, 0), missing);
 }
 

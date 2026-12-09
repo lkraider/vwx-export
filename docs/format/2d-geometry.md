@@ -137,7 +137,7 @@ The other bytes are not read. Byte `+16` is 0x80 or 0 on every vertex of the ros
 | --- | --- | --- | --- |
 | 0 | corner | 2,740 (39) | a plain vertex |
 | 1 | bezier | 150 (11) | the control point of a quadratic span |
-| 2 | cubic | 210 (10) | a point on a smooth closed curve |
+| 2 | cubic | 210 (10) | a point on a smooth curve; its control point at `+20` |
 | 3 | arc | 2,003 (16) | a fillet between its two edges, of the radius at `+20` |
 | 4 | radius | 51 (10) | a point on an arc through its two neighbours |
 
@@ -157,15 +157,20 @@ the neighbour when that is a corner and the midpoint to it when it is a bezier v
 therefore a uniform quadratic B-spline, clamped at the corners (`bezierSpline`). The exporter writes it as a
 degree-2 spline in two forms: closed with exactly one corner (the corner is repeated at the end), and open with a
 corner at each end and none between. On one measured document the 11-vertex closed form matches the reference
-DXF spline's 12 control points to 5.7e-9 m, with knots 0, 0, 0, 0.1 … 0.9, 1, 1, 1. An open polyline of corner, arc and
-bezier vertices is a chain of quadratic spans: arc vertices give rational spans of weight cos(sweep / 2), and
-straight spans join them (`openPolylineSpline`; rosetta `planar.polyline.asym`).
+DXF spline's 12 control points to 5.7e-9 m, with knots 0, 0, 0, 0.1 … 0.9, 1, 1, 1. A polyline of corner, arc and
+bezier vertices in any other form is a chain of quadratic spans: arc vertices give rational spans of weight
+cos(sweep / 2), and straight spans join them (`polylineSpanSpline`; rosetta `planar.polyline.asym`). A closed
+one starts and ends its chain at its first corner, and the reference writes it as a closed, periodic degree-2
+spline; byte +53 of such a node may be 0xff, which stores world points as 0 does.
 
 **Cubic vertex (2).** A closed polyline of only cubic vertices is a periodic uniform quadratic B-spline whose span
 j has vertex j at its middle: v_j = (D_{j−1} + 6·D_j + D_{j+1}) / 8, indices mod n. The control points D are solved
 from the vertices; the curve passes through the vertices, not the control points (`cubicSpline`,
 `periodicQuadratic`). On one measured document two such curves match their reference DXF splines' control points to
-7.5e-5 m.
+7.5e-5 m. Each cubic vertex also stores its control point D at `+20` (y) and `+28` (x). An open polyline with a corner at
+each end and only cubic vertices between is the clamped uniform quadratic B-spline over the first corner, those
+stored points and the last corner (`openCubicSpline`). The reference DXF writes the same curve with knots inserted:
+15 control points for a 13-vertex node and 109 for a 61-vertex one; the curves agree to 3.2e-4 mm.
 
 Bezier and cubic vertices outside these forms are written as corners.
 
@@ -184,14 +189,19 @@ when its byte `+53` is 0x80; i is the u16 at `+50` (`planeFrameAt`). Its world p
 (`framePoint`). Byte `+53` is 0, 0x80 or 0xFF in the rosetta sources; only 0x80 names a frame.
 
 The table node is longer than its frames: in the 6 rosetta sources that hold one it is 3,208 bytes with 1 or 2
-frames. Four documents hold 4 to 36 frames, many of them vertical planes. The exporter takes only frames
-whose third row is (0, 0, 1), so the curve lies in a horizontal plane at height t.z.
+frames. Four documents hold 4 to 36 frames, many of them vertical planes. For polygons and bezier polylines the
+exporter takes only frames whose third row is (0, 0, 1), so the curve lies in a horizontal plane at height t.z
+(`planeFrameAt`).
 
 Which nodes the exporter reads through a frame: polygons (all their vertices), polylines in the bezier forms above,
-and symbol instances (`symbolPlacement`). The header box of a framed polygon is in frame coordinates (rosetta
-`ix.planar.76a55dfa0e99`); for a framed bezier polyline the exporter checks the placed vertices against the header
-box as world coordinates, which holds on one measured document. Framed nodes in the rosetta sources: a polygon in
-`ix.planar.76a55dfa0e99`, a box and an oval in `resource.class.visibility`, a locus in `document.origin.offset`.
+symbol instances (`symbolPlacement`), boxes and images. A box (type 3) in an orthonormal frame that is not
+horizontal (`tiltedFrameAt`) is written with `--match-vectorworks` in the frame's plane: its outline and fill carry
+the plane's extrusion and elevation, with corners in the plane's object coordinates (`boxPlane`). An image (type 14)
+in a frame is placed in the frame and projected to the plan at z 0 (`planeFrame`). The header box of a framed polygon is
+in frame coordinates (rosetta `ix.planar.76a55dfa0e99`); for a framed bezier polyline the exporter checks the placed
+vertices against the header box as world coordinates, which holds on one measured document. Framed nodes in the rosetta
+sources: a polygon in `ix.planar.76a55dfa0e99`, a box and an oval in `resource.class.visibility`, a locus in
+`document.origin.offset`.
 
 ## Where a node sits changes what it is
 
@@ -201,7 +211,7 @@ box as world coordinates, which holds on one measured document. Framed nodes in 
 
 Sources: `emitNode`, `arcGeom`, `boxCorners`, `boxOutline`, `boxShift`, `ovalGeom`, `zeroLine`,
 `verticesInHeaderBox`, `polylineClosed`, `polylineBreaks`, `polylineArcs`, `arcFillet`, `arcBulge`, `bezierSpline`,
-`cubicSpline`, `periodicQuadratic`, `openPolylineSpline`, `isPlaneTable`, `planeFrameAt` and `framePoint` in
+`cubicSpline`, `periodicQuadratic`, `openCubicSpline`, `polylineSpanSpline`, `isPlaneTable`, `planeFrameAt` and `framePoint` in
 `src/writer2d.zig`; `objectLocus` in `src/dxf_read.zig`; `symbolPlacement` in `src/placement.zig`; `solidGroup` in
 `src/node_tree.zig`; `decodeLocus`, `decodeRbox` and `RoundedRect` in `src/unsupported_nodes.zig`; rosetta
 measurements on 2026-11-08 (the 186 sources).
